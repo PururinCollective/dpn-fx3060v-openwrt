@@ -825,6 +825,15 @@ EOF
 		"[ \"$(be 'root=31:8 x' sw_active=1 sw_commit=1 sw_tryactive=1)\" = 'sw_active=0 ' ]"
 	check "no root= on the command line: nothing written" sh -c \
 		"[ -z \"$(be 'console=ttyS0' sw_active=1 sw_commit=1 sw_tryactive=0)\" ]"
+
+	# 75_nijika_rootfs_data: the overlay volume's device node before mount_root
+	mkdir -p "$D/sys/ubi0_120" "$D/dev"
+	echo 250:121 > "$D/sys/ubi0_120/dev"
+	sed -e "s|/sys/class/ubi|$D/sys|g" -e "s|/dev/ubi0_|$D/dev/ubi0_|g" \
+		"$TOP/package/nijika-base/files/lib/preinit/75_nijika_rootfs_data" > "$D/hook75"
+	node() { "$BB" sh -c "boot_hook_add() { :; }; mknod() { echo \"\$*\" >> '$D/mknod'; }; . '$D/hook75'; nijika_ubi_node 120" >/dev/null 2>&1; cat "$D/mknod" 2>/dev/null; }
+	rm -f "$D/mknod"
+	check "overlay device node missing (first boot): created from sysfs" sh -c "[ \"$(node)\" = '$D/dev/ubi0_120 c 250 121' ]"
 }
 
 # ------------------------------------------------- factory installer dry run

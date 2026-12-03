@@ -19,6 +19,17 @@ nijika_ubi_has_vol() {
 	return 1
 }
 
+# The device node of a volume created here appears only when procd's hotplug
+# handles the event, after mount_root has run (B1 first boot: "cannot open
+# /dev/ubi0_120, error -22", no overlay). Create it from sysfs when missing.
+nijika_ubi_node() {
+	local d=/sys/class/ubi/ubi0_$1 mm
+	[ -c /dev/ubi0_$1 ] && return 0
+	mm=$(cat $d/dev 2>/dev/null) || return 0
+	[ -n "$mm" ] || return 0
+	mknod /dev/ubi0_$1 c ${mm%%:*} ${mm#*:} && echo "- nijika: created /dev/ubi0_$1 ($mm) -"
+}
+
 nijika_rootfs_data() {
 	local glibc=/usr/libexec/rtk/glibc mnt=/tmp/.nijika_data avail leb size
 
@@ -39,6 +50,8 @@ nijika_rootfs_data() {
 		mkdir -p $mnt
 		mount -t ubifs ubi0:$NIJIKA_DATA_VOL $mnt && umount $mnt
 	fi
+
+	nijika_ubi_node $NIJIKA_DATA_ID
 
 	mkdir -p $mnt
 	mount -t ubifs ubi0:$NIJIKA_DATA_VOL $mnt 2>/dev/null || return 0
