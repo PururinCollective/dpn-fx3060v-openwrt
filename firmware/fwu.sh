@@ -37,9 +37,21 @@ FORCE_FILE=${NIJIKA_FORCE_FILE:-/tmp/nijika_force}
 ST_INVALID=1
 ST_TOO_BIG=3
 
-# Device profile (IMG_DEVICE, IMG_MODEL, IMG_STOCK_MATCH, IMG_PHY_IDS,
-# KERNEL_MAX), filled in by scripts/mkfw.sh
+# Device profile (IMG_DEVICE, IMG_MODEL, IMG_STOCK_MATCH, IMG_STOCK_MIN,
+# IMG_PHY_IDS, KERNEL_MAX, ROOTFS_MAX), filled in by scripts/mkfw.sh
 # @DEVICE@
+
+# ver_ge A B: version A >= version B, numerically per field (V1.1.10 > V1.1.2)
+ver_ge() {
+	echo "$1 $2" | awk '{
+		a = $1; b = $2; sub(/^[Vv]/, "", a); sub(/^[Vv]/, "", b)
+		n = split(a, x, "."); m = split(b, y, "."); k = n > m ? n : m
+		for (i = 1; i <= k; i++) {
+			if (x[i] + 0 > y[i] + 0) exit 0
+			if (x[i] + 0 < y[i] + 0) exit 1
+		}
+		exit 0 }'
+}
 
 # PHY ID (page 0, registers 2+3) of switch ports 0..6, as in device.conf:
 # "001ccac4 001ccac4 ... ffffffff". Empty when diag cannot tell.
@@ -132,6 +144,19 @@ else
 	fail $ST_INVALID "this image is for $IMG_MODEL, the running firmware is '$stock_ver'; touch $FORCE_FILE to override"
 fi
 
+# The running stock firmware stays in its bank: it must be IMG_STOCK_MIN or
+# newer (AGENTS.md section 10, one bank keeps the stock firmware).
+run_ver=$(echo "$stock_ver" | sed -n 's/^[^ ]*_\(V[0-9][0-9.]*\).*/\1/p')
+if [ -z "$IMG_STOCK_MIN" ]; then
+	:
+elif [ -n "$run_ver" ] && ver_ge "$run_ver" "$IMG_STOCK_MIN"; then
+	ok "stock firmware $run_ver stays in bank $((1 - bank)) (minimum $IMG_STOCK_MIN)"
+elif [ -f "$FORCE_FILE" ]; then
+	warn "stock firmware ${run_ver:-?} is older than $IMG_STOCK_MIN, continuing: $FORCE_FILE"
+else
+	fail $ST_INVALID "the running stock firmware ${run_ver:-'$stock_ver'} is older than $IMG_STOCK_MIN: upgrade the stock firmware to $IMG_STOCK_MIN or newer first, then install NijikaWrt from it"
+fi
+
 phy=$(phy_ids)
 if [ -z "$phy" ]; then
 	unknown "switch PHY IDs not readable, hardware revision not verified"
@@ -214,7 +239,14 @@ ok "upgrade: ${stock_ver:-unknown} -> $new_ver"
 skip "hw_ver check not used (image hw_ver=$(tar -xOf "$img" hw_ver 2>/dev/null))"
 
 # --- sizes against the target volumes --------------------------------------------
+# The rootfs volume of the target bank may be smaller than the image (B1: the
+# stock UBI layout makes ubi_r0/ubi_r1 25 MiB, while pfl_rootfs*_sz in the
+# U-Boot environment is 70 MiB). Then it is grown to ROOTFS_MAX (the profile
+# size, = pfl_rootfs*_sz) with ubirsvol before writing, when the free erase
+# blocks allow it. The volume keeps its id, so root=31:8 / 31:11 stays valid;
+# U-Boot does not read the rootfs volume. Only the target bank changes.
 
+grow=""
 step "checking sizes against bank $bank volumes"
 for pair in "dtb:ubi_DTB$bank" "kimage:ubi_k$bank" "rootfs:ubi_r$bank"; do
 	m=${pair%%:*}
@@ -227,6 +259,17 @@ for pair in "dtb:ubi_DTB$bank" "kimage:ubi_k$bank" "rootfs:ubi_r$bank"; do
 		fail $ST_INVALID "cannot read the size of $m"
 	elif [ -z "$limit" ]; then
 		unknown "$v size unknown, $m is $size bytes"
+	elif [ "$size" -gt "$limit" ] && [ "$m" = rootfs ] && [ -n "$ROOTFS_MAX" ] && [ "$size" -le "$ROOTFS_MAX" ]; then
+		leb=$(cat "$SYS_UBI/ubi0/eraseblock_size" 2>/dev/null)
+		free=$(cat "$SYS_UBI/ubi0/avail_eraseblocks" 2>/dev/null)
+		[ -n "$leb" ] && [ "$leb" -gt 0 ] && [ -n "$free" ] ||
+			fail $ST_TOO_BIG "$m ($size bytes) does not fit $v ($limit bytes), free UBI space unknown"
+		need=$(( (ROOTFS_MAX + leb - 1) / leb - (limit + leb - 1) / leb ))
+		if [ "$need" -gt "$free" ]; then
+			fail $ST_TOO_BIG "$m ($size bytes) does not fit $v ($limit bytes); growing it to $ROOTFS_MAX bytes needs $need free erase blocks, $free available"
+		fi
+		grow="$dev"
+		warn "$m $size bytes does not fit $v ($limit bytes): $v will be grown to $ROOTFS_MAX bytes ($need of $free free erase blocks)"
 	elif [ "$size" -gt "$limit" ]; then
 		fail $ST_TOO_BIG "$m ($size bytes) does not fit $v ($limit bytes)"
 	else
@@ -235,6 +278,12 @@ for pair in "dtb:ubi_DTB$bank" "kimage:ubi_k$bank" "rootfs:ubi_r$bank"; do
 done
 
 # --- write -----------------------------------------------------------------------
+
+if [ -n "$grow" ]; then
+	step "growing ubi_r$bank ($grow) to $ROOTFS_MAX bytes"
+	ubirsvol /dev/ubi0 -N "ubi_r$bank" -s "$ROOTFS_MAX" || fail $ST_TOO_BIG "growing ubi_r$bank failed"
+	ok "ubi_r$bank now $(vol_bytes "$grow") bytes"
+fi
 
 written=1
 for pair in "dtb:ubi_DTB$bank" "kimage:ubi_k$bank" "rootfs:ubi_r$bank"; do

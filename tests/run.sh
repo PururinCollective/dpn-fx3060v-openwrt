@@ -836,7 +836,7 @@ t_fwu() {
 	# every factory image in bin/ (one per device); scenario:expected exit code
 	for img in "$TOP"/bin/*-factory.bin; do
 		tag=$(basename "$img" | sed -n 's/.*-\(dlink_.*\)-factory\.bin$/\1/p')
-		for s in 1:0 2:0 3:1 4:1 5:1 6:1 7:0 8:1 9:1 10:1 11:0; do
+		for s in 1:0 2:0 3:1 4:1 5:1 6:1 7:0 8:1 9:1 10:1 11:0 12:0 13:1; do
 			want=${s#*:}
 			got=$("$TOP/tools/fwu-dryrun.sh" "$img" "${s%%:*}" 2>&1 | sed -n 's/^ exit code \([0-9]*\),.*/\1/p')
 			title=$("$TOP/tools/fwu-dryrun.sh" "$img" "${s%%:*}" 2>&1 | sed -n "s/^ \(${s%%:*}\. .*\)/\1/p")

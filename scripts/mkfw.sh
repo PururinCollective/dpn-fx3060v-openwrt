@@ -34,15 +34,17 @@ rm -rf "$work"
 mkdir -p "$work"
 # fwu.sh with the device profile filled in (the "@DEVICE@" line)
 # (values through the environment: awk -v would eat the backslashes)
-D_ID="$DEVICE_ID" D_MODEL="$DEVICE_MODEL" D_STOCK="$DEVICE_STOCK_MATCH" \
-D_PHY="$DEVICE_PHY_IDS" D_KMAX="$DEVICE_KERNEL_MAX" awk '
+D_ID="$DEVICE_ID" D_MODEL="$DEVICE_MODEL" D_STOCK="$DEVICE_STOCK_MATCH" D_SMIN="$DEVICE_STOCK_MIN" \
+D_PHY="$DEVICE_PHY_IDS" D_KMAX="$DEVICE_KERNEL_MAX" D_RMAX="$DEVICE_ROOTFS_MAX" awk '
 	$0 == "# @DEVICE@" {
 		q = "\047"
 		print "IMG_DEVICE=" q ENVIRON["D_ID"] q
 		print "IMG_MODEL=" q ENVIRON["D_MODEL"] q
 		print "IMG_STOCK_MATCH=" q ENVIRON["D_STOCK"] q
+		print "IMG_STOCK_MIN=" q ENVIRON["D_SMIN"] q
 		print "IMG_PHY_IDS=" q ENVIRON["D_PHY"] q
 		print "KERNEL_MAX=" ENVIRON["D_KMAX"]
+		print "ROOTFS_MAX=" ENVIRON["D_RMAX"]
 		next
 	}
 	{ print }' "$TOPDIR/firmware/fwu.sh" > "$work/fwu.sh"

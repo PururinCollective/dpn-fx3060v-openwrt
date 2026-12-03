@@ -43,6 +43,17 @@ cat > "$W/bin/ubiupdatevol" <<'EOF'
 #!/bin/sh
 echo "ubiupdatevol $1 <- $2 ($(wc -c < "$2") bytes)" >> "$SIM/changes"
 EOF
+cat > "$W/bin/ubirsvol" <<'EOF'
+#!/bin/sh
+# ubirsvol /dev/ubi0 -N <name> -s <bytes>: grow the fake volume (whole LEBs)
+for d in "$SIM"/sys/ubi0_*; do
+	[ "$(cat "$d/name")" = "$3" ] || continue
+	echo $(( ($5 + 126975) / 126976 * 126976 )) > "$d/data_bytes"
+	echo "ubirsvol $1 -N $3 -s $5" >> "$SIM/changes"
+	exit 0
+done
+exit 1
+EOF
 cat > "$W/bin/mount" <<'EOF'
 #!/bin/sh
 [ "$SIM_MOUNT" = ok ] || exit 1
@@ -62,7 +73,7 @@ case "$*" in
 		awk -v p="$5" -v r="${9}" '$1 == p { printf "Port %s Page 0 Register %s: 0x%s\n", p, r, (r == 2 ? $2 : $3) }' "$SIM/phy" ;;
 esac
 EOF
-chmod +x "$W/bin/nv" "$W/bin/ubiupdatevol" "$W/bin/mount" "$W/bin/umount" "$W/bin/diag"
+chmod +x "$W/bin/nv" "$W/bin/ubiupdatevol" "$W/bin/ubirsvol" "$W/bin/mount" "$W/bin/umount" "$W/bin/diag"
 
 # the installer exactly as shipped (device block filled in by mkfw.sh)
 tar -xOf "$IMG" fwu.sh > "$W/fwu.sh" || { echo "no fwu.sh in $IMG"; exit 1; }
@@ -97,7 +108,7 @@ scenario() {
 	mkdir -p "$SIM/sys/ubi0" "$SIM/run" "$SIM/mnt"
 	export SIM SIM_MOUNT="$mnt" SIM_NV="${SIM_NV:-rw}"
 
-	echo 2008 > "$SIM/sys/ubi0/avail_eraseblocks"
+	echo "${SIM_AVAIL:-788}" > "$SIM/sys/ubi0/avail_eraseblocks"
 	echo 126976 > "$SIM/sys/ubi0/eraseblock_size"
 	n=0
 	dtb=$(ubi_bytes 262144) k=$(ubi_bytes 6291456) cfg=$(ubi_bytes 10485760)
@@ -152,12 +163,14 @@ run() {
 		3) scenario "3. U-Boot env out of sync (bank 1 booted by hand)" 1 31:11 0 "$STOCK" no fail ;;
 		4) scenario "4. corrupted upload" 0 31:11 1 "$STOCK" no fail 73400320 corrupt ;;
 		5) scenario "5. wrong device (not a DPN-FX3060V firmware)" 0 31:11 1 "V2801F_V1.9.0 -- Fri Jan 1 00:00:00 CST 2021" no fail ;;
-		6) scenario "6. rootfs larger than the target volume" 0 31:11 1 "$STOCK" no fail 16777216 ;;
+		6) SIM_AVAIL=8 scenario "6. rootfs larger than the target volume, no free space to grow it" 0 31:11 1 "$STOCK" no fail 16777216 ;;
 		7) scenario "7. running bank unknown (no root= on the command line)" 0 - 1 "$STOCK" no fail ;;
 		8) SIM_NV=ro scenario "8. env out of sync and the nv write does not stick" 1 31:11 0 "$STOCK" no fail ;;
 		9) SIM_PHY=other scenario "9. other hardware revision (switch PHY IDs differ)" 0 31:11 1 "$STOCK" no fail ;;
 		10) scenario "10. stock firmware of another revision" 0 31:11 1 "$OTHER_STOCK" no fail ;;
 		11) SIM_PHY=none scenario "11. switch PHY IDs not readable (no diag)" 0 31:11 1 "$STOCK" no fail ;;
+		12) scenario "12. rootfs volumes of 25 MiB (B1 stock layout): target grown, then written" 0 31:11 1 "$STOCK" no fail 26284032 ;;
+		13) scenario "13. running stock firmware older than the minimum" 0 31:11 1 "$(echo "$STOCK" | sed 's/_V\([0-9]*\)\.[0-9.]*/_V\1.0.0/')" no fail ;;
 	esac
 }
 
@@ -166,5 +179,5 @@ echo
 if [ $# -gt 0 ]; then
 	for s in "$@"; do run "$s"; done
 else
-	for s in 1 2 3 4 5 6 7 8 9 10 11; do run "$s"; done
+	for s in 1 2 3 4 5 6 7 8 9 10 11 12 13; do run "$s"; done
 fi

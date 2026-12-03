@@ -23,15 +23,23 @@ yet (AGENTS.md section 12: the UART log of every boot of the bring-up).
 
 ## Flash layout
 
-Same as the A1:
+Same partitions and U-Boot environment as the A1, but smaller rootfs volumes:
 
 * `mtdparts=ca_spinand_flash:2048K(boot),256K@0x280000(env),256K@0x2C0000(env2),256K@0x300000(static_conf),251648K@0x340000(ubi_device)`
 * U-Boot environment: `pfl_kernel1_sz=pfl_kernel2_sz=0x600000`,
   `pfl_rootfs1_sz=pfl_rootfs2_sz=0x4600000`, `pfl_fdt1_sz=pfl_fdt2_sz=0x40000`,
   `pf1_apps_sz=0x3000000`, `bootcmd` with `sw_tryactive` / `sw_commit` /
   `sw_active`, bank 0 boots `root=31:8`, bank 1 `root=31:11`.
-* UBI volumes: `ubi_Config`, `ubi_DTB0`, `ubi_k0`, `ubi_r0`, `ubi_DTB1`,
-  `ubi_k1`, `ubi_r1`, `ubi_framework1`, `ubi_framework2`, `ubi_apps`.
+* UBI volumes (`/sys/class/ubi/ubi0_N/data_bytes`, LEB 126976 bytes):
+  `ubi_Config` 10539008, `ubi_DTB0`/`ubi_DTB1` 380928, `ubi_k0`/`ubi_k1`
+  6348800, `ubi_r0`/`ubi_r1` **26284032 (207 LEBs, 25 MiB, not the
+  0x4600000 of `pfl_rootfs*_sz`)**, `ubi_framework1`/`ubi_framework2`
+  8507392, `ubi_apps` 50409472; 788 free erase blocks (about 95 MiB).
+* The NijikaWrt rootfs (about 28.5 MB) does not fit a 25 MiB `ubi_r`. The
+  factory installer grows the target bank's `ubi_r` to `DEVICE_ROOTFS_MAX`
+  (0x4600000, the A1 size) with the stock `ubirsvol` before writing, when
+  enough erase blocks are free. A first install from stock V2.0.2 without
+  this failed with status 3 (rootfs too big), nothing written.
 * Test unit: `sw_version0=sw_version1=DPN-FX3060V_V2.0.2` (both banks
   older than the B1 minimum V2.0.6).
 
