@@ -1,0 +1,47 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+
+# Start dnsproxy (AdGuard) as the DNS server of the LAN and the router
+# (/etc/init.d/nijika-doh, nijika.doh): port 53 on every address (one IPv6
+# socket that also takes IPv4), lookups to the DNS over HTTPS resolver.
+# The ISP's own domains (voice/IMS, TR-069; the server=/.../ and local=/.../
+# lines of the stock dnsmasq config, listed by the stock dnsmasq wrapper in
+# /rtk/var/nijika/dns-split) and reverse lookups of private addresses go to
+# the stock dnsmasq on 127.0.0.1:<stock_port>, which uses the ISP's DNS.
+#
+#   dnsproxy-run          exec dnsproxy (procd)
+#   dnsproxy-run --print  print the command line
+
+. /lib/functions.sh
+
+SPLIT=${NIJIKA_DNS_SPLIT:-/rtk/var/nijika/dns-split}
+mode="$1"
+
+config_load nijika
+config_get url doh resolver_url 'https://b.hitoha.moe/dns-query'
+config_get boot doh bootstrap_dns '1.1.1.1,8.8.8.8'
+config_get port doh stock_port 5054
+config_get cache doh cache_size 1048576
+stock="127.0.0.1:$port"
+
+set -- /usr/bin/dnsproxy --listen 0.0.0.0 --port 53 --upstream "$url" \
+	--cache --cache-size "$cache" \
+	--use-private-rdns --private-rdns-upstream "$stock"
+for b in $(echo "$boot" | tr ',' ' '); do
+	set -- "$@" --bootstrap "$b"
+done
+
+# one [/a/b/c/]upstream entry for every ISP domain
+doms=
+if [ -s "$SPLIT" ]; then
+	for d in $(grep -E '^[A-Za-z0-9._-]+$' "$SPLIT" | sed 's/\.*$//' | sort -u); do
+		doms="$doms$d/"
+	done
+fi
+[ -n "$doms" ] && set -- "$@" --upstream "[/$doms]$stock"
+
+if [ "$mode" = --print ]; then
+	echo "$*"
+	exit 0
+fi
+exec "$@"

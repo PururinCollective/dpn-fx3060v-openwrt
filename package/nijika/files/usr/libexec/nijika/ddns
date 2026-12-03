@@ -33,7 +33,7 @@
 [ -f /etc/nijika_release ] && . /etc/nijika_release
 
 STATE=/var/run/nijika-ddns
-UA="NijikaWrt DPN-FX3060V-A1/${NIJIKA_REVISION:-r0} https://openpon.org/"
+UA="NijikaWrt $(echo "${NIJIKA_DEVICE:-dpn-fx3060v}" | tr a-z A-Z)/${NIJIKA_REVISION:-r0} https://openpon.org/"
 CF_API=https://api.cloudflare.com/client/v4
 CACERT=/etc/ssl/certs/ca-certificates.crt
 POLL=60

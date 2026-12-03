@@ -259,25 +259,37 @@ on a `rtk` config change through the reload trigger of `nijika-housekeep`
 
 ## DNS over HTTPS
 
-The LAN keeps using the stock dnsmasq (2.45, started by the stock stack with
-`-C /var/dnsmasq.conf`, rewritten on every WAN change). `patch-vendor.sh` moves
-the real binary to `/rtk/lib/nijika/dnsmasq` (same name, so `pidof`/`killall`
-still find it) and `/rtk/bin/dnsmasq` becomes a wrapper: when
-`/rtk/var/nijika/doh` holds the proxy address, it drops the generic
-`server=<isp-dns>@<wan-ip>` lines, adds `no-resolv` and
-`server=127.0.0.1#5053`, and keeps the ISP's split DNS
-(`server=/ims.tm.com.my/...` for voice, `server=/acs.tm.com.my/...` for
-TR-069). The stock version of the file is kept as `dnsmasq.conf.stock`, so DoH
-can be switched off again without a WAN restart.
+The stock stack starts dnsmasq (DNS relay only; DHCP is `udhcpd`) with
+`-C /var/dnsmasq.conf` and rewrites the file on every WAN change. Every ISP
+server line carries the WAN address as source (`server=/ims.tm.com.my/<ip>@<wan-ip>`):
+the stock stack routes by source address (`ip rule add from <wan-ip> table
+<n>`), so the source decides which WAN the lookup leaves on.
 
-`nijika-doh` (START=60) runs `/usr/sbin/https-dns-proxy -a 127.0.0.1 -p 5053
--b <bootstrap> -r <resolver>` under procd and calls `doh-apply`, which writes
-or removes the switch file and restarts a running stock dnsmasq when it
-changed. `vendor-boot early` writes the switch before the stock stack first
-starts dnsmasq. The package's own init script (built around OpenWrt's dnsmasq
-and nftables) is removed at assembly. The router's own lookups already go to
-the stock dnsmasq (`nameserver 127.0.0.1` in the stock resolv.conf), so they
-use DoH too.
+`patch-vendor.sh` moves the real binary to `/rtk/lib/nijika/dnsmasq` (same
+name, so `pidof`/`killall` still find it) and `/rtk/bin/dnsmasq` becomes a
+wrapper. When `/rtk/var/nijika/doh` holds a port (DoH on), it adds `port=<port>`
+and `listen-address=127.0.0.1` to the stock configuration and keeps the rest
+as it is: the ISP's DNS, the split DNS (`server=/ims.tm.com.my/...` for voice,
+`server=/acs.tm.com.my/...` for TR-069) and the `local=/.../` blocks. The
+domains of the `server=/.../`, `local=/.../` and `address=/.../` lines are
+written to `/rtk/var/nijika/dns-split`; when the list changes, the wrapper
+stops `dnsproxy` so that procd starts it again with the new list. The stock
+version of the file is kept as `dnsmasq.conf.stock`, so DoH can be switched
+off again without a WAN restart.
+
+`nijika-doh` (START=60) runs `/usr/libexec/nijika/dnsproxy-run` under procd:
+`dnsproxy --listen 0.0.0.0 --port 53` (one IPv6 socket that also takes IPv4),
+`--upstream <resolver>`, `--bootstrap` for each bootstrap DNS, a cache, and
+`--upstream [/<isp domains>/]127.0.0.1:5054` plus
+`--private-rdns-upstream 127.0.0.1:5054`, so the ISP domains and reverse
+lookups of private addresses go to the stock dnsmasq and leave on the right
+WAN. It then calls `doh-apply`, which writes or removes the switch file and
+restarts a running stock dnsmasq when it changed. Stop or DoH off: `dnsproxy`
+is stopped first, then the stock dnsmasq is restarted on port 53.
+`vendor-boot early` writes the switch before the stock stack first starts
+dnsmasq. The package's own init script and UCI config are removed at
+assembly. The router's own lookups go to port 53 (`nameserver 127.0.0.1` in
+the stock resolv.conf), so they use DoH too.
 
 ## Dynamic DNS
 

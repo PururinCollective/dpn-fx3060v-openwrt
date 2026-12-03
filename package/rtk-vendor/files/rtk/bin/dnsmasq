@@ -4,12 +4,17 @@
 # NijikaWrt wrapper for the stock dnsmasq (the real one is /lib/nijika/dnsmasq,
 # so `pidof`/`killall dnsmasq` still find it). The stock stack rewrites
 # /var/dnsmasq.conf and restarts dnsmasq on every WAN change; this runs each
-# time. With DNS over HTTPS on (/var/nijika/doh holds the proxy address) the
-# generic upstream servers are replaced by the local DoH proxy. The ISP's
-# split DNS (server=/domain/...: voice/IMS, TR-069) stays as it is.
+# time. With DNS over HTTPS on (/var/nijika/doh holds a port), dnsproxy is
+# the DNS server on port 53 and the stock dnsmasq moves to 127.0.0.1:<port>,
+# with the stock configuration otherwise unchanged (the ISP's DNS, the ISP's
+# split DNS for voice/IMS and TR-069, the local=/.../ blocks). The domains of
+# the server=/.../ and local=/.../ lines go to /var/nijika/dns-split, which
+# dnsproxy (/usr/libexec/nijika/dnsproxy-run) sends here; when they change,
+# dnsproxy is stopped so that procd starts it again with the new list.
 
 REAL=/lib/nijika/dnsmasq
 DOH=/var/nijika/doh
+SPLIT=/var/nijika/dns-split
 
 conf= prev=
 for a in "$@"; do
@@ -28,17 +33,22 @@ if [ -n "$conf" ] && [ -f "$conf" ]; then
 	else
 		cp "$conf" "$conf.stock"
 	fi
-	if [ -s "$DOH" ]; then
-		up=$(cat "$DOH")
+	port=$(cat "$DOH" 2>/dev/null)
+	case "$port" in *[!0-9]*) port= ;; esac
+	if [ -n "$port" ]; then
 		{
-			echo "# nijika-doh: generic lookups go to the DNS over HTTPS proxy $up"
-			echo "no-resolv"
-			echo "server=$up"
-			# every miss now costs an HTTPS round trip: cache more than the
-			# default 150 names (unless the stock config sets its own size)
-			grep -q '^cache-size=' "$conf.stock" || echo "cache-size=1000"
-			grep -v '^server=[^/]' "$conf.stock"
+			echo "# nijika-doh: dnsproxy serves port 53; this dnsmasq answers the ISP's domains on 127.0.0.1:$port"
+			echo "port=$port"
+			echo "listen-address=127.0.0.1"
+			grep -v -e '^port=' -e '^listen-address=' "$conf.stock"
 		} > "$conf"
+		new=$(sed -n -r 's,^(server|local|address)=/([^#@]*)/.*$,\2,p' "$conf.stock" |
+			tr '/' '\n' | sed -n 's/\.*$//; /^[A-Za-z0-9._-][A-Za-z0-9._-]*$/p' | awk '!s[$0]++')
+		if [ "$new" != "$(cat "$SPLIT" 2>/dev/null)" ]; then
+			if [ -n "$new" ]; then echo "$new" > "$SPLIT"; else rm -f "$SPLIT"; fi
+			pid=$(pidof dnsproxy)
+			[ -n "$pid" ] && kill $pid
+		fi
 	fi
 fi
 

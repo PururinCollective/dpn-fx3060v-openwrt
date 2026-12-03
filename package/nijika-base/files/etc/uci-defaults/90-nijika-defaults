@@ -39,9 +39,17 @@ set nijika.doh=doh
 set nijika.doh.enabled='1'
 set nijika.doh.resolver_url='https://b.hitoha.moe/dns-query'
 set nijika.doh.bootstrap_dns='1.1.1.1,8.8.8.8'
-set nijika.doh.listen_port='5053'
+set nijika.doh.stock_port='5054'
+set nijika.doh.cache_size='1048576'
 commit nijika
 END
+# upgrade from https-dns-proxy (listen_port: its port on 127.0.0.1)
+if uci -q get nijika.doh.listen_port >/dev/null || ! uci -q get nijika.doh.stock_port >/dev/null; then
+	uci -q delete nijika.doh.listen_port
+	uci -q get nijika.doh.stock_port >/dev/null || uci -q set nijika.doh.stock_port='5054'
+	uci -q get nijika.doh.cache_size >/dev/null || uci -q set nijika.doh.cache_size='1048576'
+	uci -q commit nijika
+fi
 uci -q get nijika.uci >/dev/null || uci -q batch <<'END'
 set nijika.uci=uci
 set nijika.uci.tables='ATM_VC_TBL WLAN_MBSSIB_TBL WLAN1_MBSSIB_TBL'

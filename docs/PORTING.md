@@ -97,7 +97,7 @@ the code and the prototypes by hand, no SDK file or excerpt in the repository
    switch port status, the PHY ID of every switch port, the device tree, the
    relevant kernel options and the PHY boot messages; it also records `/proc/mtd`,
    the UBI volumes and the U-Boot environment.
-3. **Get the stock firmware** (`DPN-FX3060V_V2.x_....bin`, V2.0.7 or newer)
+3. **Get the stock firmware** (`DPN-FX3060V_V2.x_....bin`, V2.0.6 or newer)
    into `stock/`.
 4. **Compare with A1** (`devices/dpn-fx3060v-a1/NOTES.md`): kernel config
    (2.5G PHY driver, bonding, netfilter), UBI volume sizes (`pfl_*_sz`), MTD
@@ -107,7 +107,7 @@ the code and the prototypes by hand, no SDK file or excerpt in the repository
    SDK (kernel config, drivers, vendor userland).
 5. **Create `devices/dpn-fx3060v-b1/`**: copy the A1 profile and set
    `DEVICE_ID`, `DEVICE_BOARD`, `DEVICE_MODEL`, `DEVICE_STOCK_MATCH` (e.g.
-   `^DPN-FX3060V_V2\.`), `DEVICE_STOCK_MIN` (B1: `V2.0.7`, AGENTS.md section
+   `^DPN-FX3060V_V2\.`), `DEVICE_STOCK_MIN` (B1: `V2.0.6`, AGENTS.md section
    10), `DEVICE_PHY_IDS` (from step 1; the RTL8221B reads `001cc849`) and
    the UBI sizes. Write the facts into `NOTES.md`, each with its source (UART
    log line, `probe.sh` output).

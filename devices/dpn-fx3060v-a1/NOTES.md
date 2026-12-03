@@ -42,7 +42,7 @@ Facts measured on the test unit with stock firmware `DPN-FX3060V_V1.1.2`
 
 ## Revisions
 
-* **B1** (not supported yet): 2.5GbE port through a Realtek RTL8221B PHY
+* **B1** (profile `devices/dpn-fx3060v-b1/`, not yet booted): 2.5GbE port through a Realtek RTL8221B PHY
   (PHY ID `0x001CC849`), stock firmware V2.x (the `dpn-fx3060v` ONT identity
   preset reports hardware `B1`, software `V2.0.6`). Expect a different device
   tree, a different `DEVICE_PHY_IDS`, and possibly different UBI sizes. See

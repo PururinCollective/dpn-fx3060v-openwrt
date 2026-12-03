@@ -62,7 +62,7 @@ return view.extend({
 		o.depends('lan_mgmt', '1');
 
 		s = m.section(form.NamedSection, 'doh', 'doh', _('DNS over HTTPS'),
-			_('The stock DNS server (dnsmasq) sends every lookup of the LAN and the router to a local DNS over HTTPS proxy. Only the ISP\'s own domains (voice/IMS, TR-069 management) still go to the ISP\'s DNS, so phone and remote management keep working.'));
+			_('This page is used to configure DNS over HTTPS. The DNS proxy (dnsproxy) serves port 53 for the LAN and the router and sends every lookup to the resolver below. The stock DNS server (dnsmasq) moves to 127.0.0.1 and answers only the ISP\'s own domains (voice/IMS, TR-069 management) and reverse lookups of private addresses with the ISP\'s DNS, so phone and remote management keep working.'));
 		o = s.option(form.Flag, 'enabled', _('Enable'));
 		o.default = '1';
 		o.rmempty = false;

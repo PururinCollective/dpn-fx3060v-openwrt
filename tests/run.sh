@@ -140,10 +140,10 @@ t_banks() {
 	check "stock bank older than the minimum: [FAIL]" sh -c "
 		case \"$(bc V1.1.2 DPN-FX3060V_V1.0.9 NijikaWrt_r38_25.12.5)\" in
 			'[FAIL] bank 0: stock firmware DPN-FX3060V_V1.0.9 is older than V1.1.2'*'rc=1;') ;; *) exit 1 ;; esac"
-	check "versions compare by number (V1.1.10 > V1.1.2), B1 minimum V2.0.7" sh -c "
+	check "versions compare by number (V1.1.10 > V1.1.2), B1 minimum V2.0.6" sh -c "
 		case \"$(bc V1.1.2 DPN-FX3060V_V1.1.10 NijikaWrt_r38)\" in '[ OK ]'*'rc=0;') ;; *) exit 1 ;; esac &&
-		case \"$(bc V2.0.7 NijikaWrt_r38 DPN-FX3060V_V2.0.6)\" in '[FAIL]'*'rc=1;') ;; *) exit 1 ;; esac &&
-		case \"$(bc V2.0.7 DPN-FX3060V_V2.1.0 NijikaWrt_r38)\" in '[ OK ]'*'rc=0;') ;; *) exit 1 ;; esac"
+		case \"$(bc V2.0.6 NijikaWrt_r38 DPN-FX3060V_V2.0.2)\" in '[FAIL]'*'rc=1;') ;; *) exit 1 ;; esac &&
+		case \"$(bc V2.0.6 DPN-FX3060V_V2.0.7 NijikaWrt_r38)\" in '[ OK ]'*'rc=0;') ;; *) exit 1 ;; esac"
 	check "nijika boot prints the bank check" sh -c "
 		sed -n '/^nijika_boot() {/,/^}/p' '$f' | grep -q '^[[:space:]]*bank_check\$'"
 	if command -v bash >/dev/null; then
@@ -153,9 +153,13 @@ t_banks() {
 	check "build: profile minimum, extract-stock stops on older stock, sync check, rules in build.sh" sh -c "
 		grep -qx \"DEVICE_STOCK_MIN='V1.1.2'\" '$TOP/devices/dpn-fx3060v-a1/device.conf' &&
 		grep -q 'nijika_ver_ge \"\$sv\" \"\$DEVICE_STOCK_MIN\"' '$TOP/scripts/extract-stock.sh' &&
-		grep -q 'nijika_sync_check' '$TOP/build.sh' && grep -q 'UART' '$TOP/build.sh' && grep -q 'B1: V2.0.7' '$TOP/build.sh'"
+		grep -q 'nijika_sync_check' '$TOP/build.sh' && grep -q 'UART' '$TOP/build.sh' && grep -q 'B1: V2.0.6' '$TOP/build.sh'"
 	if [ -f "$TOP/build/stage/etc/nijika_release" ]; then
-		check "staged image: NIJIKA_STOCK_MIN recorded" grep -qx "NIJIKA_STOCK_MIN='V1.1.2'" "$TOP/build/stage/etc/nijika_release"
+		local sdev smin
+		sdev=$(sed -n "s/^NIJIKA_DEVICE='\(.*\)'$/\1/p" "$TOP/build/stage/etc/nijika_release")
+		smin=$(sed -n "s/^DEVICE_STOCK_MIN=//p" "$TOP/devices/$sdev/device.conf" 2>/dev/null)
+		check "staged image ($sdev): NIJIKA_STOCK_MIN recorded from its profile" \
+			grep -qx "NIJIKA_STOCK_MIN=$smin" "$TOP/build/stage/etc/nijika_release"
 	else
 		skp "staged image" "no build/stage (./build.sh assemble)"
 	fi
@@ -181,13 +185,17 @@ t_origin() {
 		fi
 		bash -c ". '$TOP/scripts/lib.sh'; TOPDIR='$D/repo'; nijika_origin"
 	}
-	check "original repository (HTTPS, SSH, any case): upstream" sh -c "
+	check "original repository (HTTPS, SSH, any case, current and former name): upstream" sh -c "
+		[ \"$(org https://github.com/PururinCollective/dpn-fx3060v-openwrt.git)\" = upstream ] &&
+		[ \"$(org git@github.com:pururincollective/dpn-fx3060v-openwrt)\" = upstream ] &&
 		[ \"$(org https://github.com/PururinCollective/dpn-fx3060v-a1-openwrt.git)\" = upstream ] &&
 		[ \"$(org https://github.com/PururinCollective/dpn-fx3060v-a1-openwrt)\" = upstream ] &&
 		[ \"$(org git@github.com:PururinCollective/dpn-fx3060v-a1-openwrt.git)\" = upstream ] &&
 		[ \"$(org ssh://git@github.com/pururincollective/dpn-fx3060v-a1-openwrt.git)\" = upstream ]"
 	check "fork, look-alike, other host, no remote, no git: fork" sh -c "
 		[ \"$(org https://github.com/someone/dpn-fx3060v-a1-openwrt.git)\" = fork ] &&
+		[ \"$(org https://github.com/someone/dpn-fx3060v-openwrt.git)\" = fork ] &&
+		[ \"$(org https://github.com/PururinCollective/dpn-fx3060v-openwrt-copy.git)\" = fork ] &&
 		[ \"$(org https://github.com/PururinCollective/dpn-fx3060v-a1-openwrt-copy.git)\" = fork ] &&
 		[ \"$(org https://example.com/PururinCollective/dpn-fx3060v-a1-openwrt.git)\" = fork ] &&
 		[ \"$(org '')\" = fork ] && [ \"$(org -)\" = fork ]"
@@ -295,12 +303,12 @@ t_parsers() {
 # --------------------------------------------- stock dnsmasq DoH wrapper
 
 t_wrapper() {
-	echo "wrapper (stock dnsmasq for DNS over HTTPS, TR-069 client, SNMP agent, hostapd, upnpctrl)"
+	echo "wrapper (stock dnsmasq and dnsproxy for DNS over HTTPS, TR-069 client, SNMP agent, hostapd, upnpctrl)"
 	local V="$W/dns"
 	mkdir -p "$V/nijika"
 	printf '#!/bin/sh\necho "$*" > %s/real.args\n' "$V" > "$V/real"
 	chmod +x "$V/real"
-	sed -e "s|^REAL=.*|REAL=$V/real|" -e "s|/var/nijika|$V/nijika|g" \
+	sed -e "s|^REAL=.*|REAL=$V/real|" -e "s|/var/nijika|$V/nijika|g" -e "s|pidof dnsproxy|pidof nijika-test-none|" \
 		"$TOP/package/rtk-vendor/files/rtk/bin/dnsmasq" > "$V/wrapper"
 	stock() {
 		printf '%s\n' 'user=' 'local=/wpad.dlinkrouter.local./' \
@@ -309,18 +317,43 @@ t_wrapper() {
 	}
 	run() { "$BB" sh "$V/wrapper" -C "$V/dnsmasq.conf" -r "$V/resolv.conf" --log-facility=/dev/null; }
 
-	stock; echo '127.0.0.1#5053' > "$V/nijika/doh"; run
-	check "DoH on: generic upstreams replaced, split DNS (IMS, TR-069) kept" sh -c "
-		grep -qx 'server=127.0.0.1#5053' '$V/dnsmasq.conf' && grep -qx no-resolv '$V/dnsmasq.conf' &&
-		grep -qx cache-size=1000 '$V/dnsmasq.conf' && ! grep -q '^server=202' '$V/dnsmasq.conf' &&
-		! grep -q '^server=2001' '$V/dnsmasq.conf' && grep -q '^server=/ims.tm.com.my/' '$V/dnsmasq.conf' &&
-		grep -q '^server=/acs.tm.com.my/' '$V/dnsmasq.conf'"
+	stock; echo 5054 > "$V/nijika/doh"; run
+	check "DoH on: stock dnsmasq on 127.0.0.1:5054, stock config otherwise kept" sh -c "
+		grep -qx 'port=5054' '$V/dnsmasq.conf' && grep -qx 'listen-address=127.0.0.1' '$V/dnsmasq.conf' &&
+		grep -q '^server=202' '$V/dnsmasq.conf' && grep -q '^server=/ims.tm.com.my/' '$V/dnsmasq.conf' &&
+		grep -q '^server=/acs.tm.com.my/' '$V/dnsmasq.conf' && ! grep -q no-resolv '$V/dnsmasq.conf'"
+	check "DoH on: ISP domains listed for dnsproxy" sh -c "
+		[ \"\$(tr '\\n' ' ' < '$V/nijika/dns-split')\" = 'wpad.dlinkrouter.local ims.tm.com.my acs.tm.com.my ' ]"
 	check "real dnsmasq started with the stock arguments" grep -q -- "-C $V/dnsmasq.conf -r" "$V/real.args"
 	rm -f "$V/nijika/doh"; run
-	check "DoH off again: the stock config comes back" sh -c "grep -q '^server=202' '$V/dnsmasq.conf' && ! grep -q nijika-doh '$V/dnsmasq.conf'"
-	echo '127.0.0.1#5053' > "$V/nijika/doh"; run
-	check "restart without a new stock config: exactly proxy + 2 split servers" \
-		sh -c "[ \$(grep -c '^server=' '$V/dnsmasq.conf') -eq 3 ]"
+	check "DoH off again: the stock config comes back" sh -c "grep -q '^server=202' '$V/dnsmasq.conf' && ! grep -q '^port=' '$V/dnsmasq.conf' && ! grep -q nijika-doh '$V/dnsmasq.conf'"
+	echo 5054 > "$V/nijika/doh"; run
+	check "restart without a new stock config: one port line, stock servers once" \
+		sh -c "[ \$(grep -c '^port=' '$V/dnsmasq.conf') -eq 1 ] && [ \$(grep -c '^server=' '$V/dnsmasq.conf') -eq 4 ]"
+	echo 'bogus' > "$V/nijika/doh"; stock; run
+	check "switch file without a port: stock config unchanged" sh -c "! grep -q '^port=' '$V/dnsmasq.conf'"
+
+	# dnsproxy command line (/usr/libexec/nijika/dnsproxy-run)
+	cat > "$V/functions.sh" <<'FN'
+config_load() { :; }
+config_get() { eval "_v=\${CFG_$2_$3-}"; [ -n "$_v" ] || _v="$4"; eval "$1=\$_v"; }
+FN
+	sed -e "s|^\. /lib/functions.sh|. $V/functions.sh|" \
+		"$TOP/package/nijika/files/usr/libexec/nijika/dnsproxy-run" > "$V/dnsproxy-run"
+	printf '%s\n' wpad.dlinkrouter.local ims.tm.com.my 'bad name;' > "$V/nijika/dns-split"
+	NIJIKA_DNS_SPLIT="$V/nijika/dns-split" "$BB" sh "$V/dnsproxy-run" --print > "$V/dnsproxy.cmd"
+	check "dnsproxy: port 53, the default resolver, bootstrap DNS" sh -c "
+		grep -q -- '--listen 0.0.0.0 --port 53 --upstream https://b.hitoha.moe/dns-query ' '$V/dnsproxy.cmd' &&
+		grep -q -- '--bootstrap 1.1.1.1 --bootstrap 8.8.8.8' '$V/dnsproxy.cmd'"
+	check "dnsproxy: ISP domains and private reverse lookups to the stock dnsmasq" sh -c "
+		grep -q -- '--upstream \[/ims.tm.com.my/wpad.dlinkrouter.local/\]127.0.0.1:5054' '$V/dnsproxy.cmd' &&
+		grep -q -- '--private-rdns-upstream 127.0.0.1:5054' '$V/dnsproxy.cmd' && ! grep -q 'bad' '$V/dnsproxy.cmd'"
+	rm -f "$V/nijika/dns-split"
+	CFG_doh_resolver_url=https://dns.example/q CFG_doh_stock_port=5099 NIJIKA_DNS_SPLIT="$V/nijika/dns-split" \
+		"$BB" sh "$V/dnsproxy-run" --print > "$V/dnsproxy.cmd"
+	check "dnsproxy: settings from nijika.doh, no domain upstream without ISP domains" sh -c "
+		grep -q -- '--upstream https://dns.example/q ' '$V/dnsproxy.cmd' &&
+		grep -q -- '--private-rdns-upstream 127.0.0.1:5099' '$V/dnsproxy.cmd' && ! grep -q '\[/' '$V/dnsproxy.cmd'"
 
 	# TR-069 client / SNMP agent: off unless their switch file exists
 	for b in cwmpClient snmpd; do
@@ -740,6 +773,19 @@ t_stockshell() {
 		[ \"\$(qemu-aarch64-static -L '$R' '$R/bin/busybox' sh -c 'last=2f; echo \$(( 0x\$last % 63 + 1 ))')\" = 48 ]"
 	check "fwu.sh reads the A1 PHY IDs under the stock ash" sh -c "
 		[ \"\$(qemu-aarch64-static -L '$R' '$R/bin/busybox' sh '$W/phy.sh')\" = '[001ccac4 001ccac4 001ccac4 001ccac4 ffffffff ffffffff ffffffff]' ]"
+	# dnsmasq wrapper with DoH on: the ISP domain list under the stock tools
+	local V="$W/sdns"
+	mkdir -p "$V/nijika"
+	printf '#!/bin/sh\n:\n' > "$V/real"; chmod +x "$V/real"
+	sed -e "s|^REAL=.*|REAL=$V/real|" -e "s|/var/nijika|$V/nijika|g" -e "s|pidof dnsproxy|pidof nijika-test-none|" \
+		"$TOP/package/rtk-vendor/files/rtk/bin/dnsmasq" > "$V/wrapper"
+	printf '%s\n' 'local=/wpad.dlinkrouter.local./' 'server=202.188.18.188@175.140.7.54' \
+		'server=/ims.tm.com.my/192.0.2.1@10.198.82.51' 'local=/ims.tm.com.my/' > "$V/dnsmasq.conf"
+	echo 5054 > "$V/nijika/doh"
+	sbb sh "$V/wrapper" -C "$V/dnsmasq.conf" >/dev/null 2>&1
+	check "dnsmasq wrapper lists the ISP domains under the stock busybox (no sort)" sh -c "
+		[ \"\$(tr '\\n' ' ' < '$V/nijika/dns-split')\" = 'wpad.dlinkrouter.local ims.tm.com.my ' ] &&
+		grep -qx port=5054 '$V/dnsmasq.conf'"
 	# without -p the stock miniupnpd stops after reading its options (usage),
 	# before it opens any socket
 	check "stock miniupnpd reads etc/miniupnpd.conf without a parse error" sh -c "
@@ -785,15 +831,17 @@ EOF
 
 t_fwu() {
 	echo "fwu (factory installer, tools/fwu-dryrun.sh)"
-	local img s want got
-	img=$(ls "$TOP"/bin/*-factory.bin 2>/dev/null | head -n 1)
-	[ -n "$img" ] || { skp "fwu dry run" "no factory image in bin/, run ./build.sh"; return; }
-	# scenario:expected exit code
-	for s in 1:0 2:0 3:1 4:1 5:1 6:1 7:0 8:1 9:1 10:1 11:0; do
-		want=${s#*:}
-		got=$("$TOP/tools/fwu-dryrun.sh" "$img" "${s%%:*}" 2>&1 | sed -n 's/^ exit code \([0-9]*\),.*/\1/p')
-		title=$("$TOP/tools/fwu-dryrun.sh" "$img" "${s%%:*}" 2>&1 | sed -n "s/^ \(${s%%:*}\. .*\)/\1/p")
-		[ "$got" = "$want" ] && ok "$title -> exit $got" || bad "$title" "exit '$got', expected $want"
+	local img s want got tag
+	ls "$TOP"/bin/*-factory.bin >/dev/null 2>&1 || { skp "fwu dry run" "no factory image in bin/, run ./build.sh"; return; }
+	# every factory image in bin/ (one per device); scenario:expected exit code
+	for img in "$TOP"/bin/*-factory.bin; do
+		tag=$(basename "$img" | sed -n 's/.*-\(dlink_.*\)-factory\.bin$/\1/p')
+		for s in 1:0 2:0 3:1 4:1 5:1 6:1 7:0 8:1 9:1 10:1 11:0; do
+			want=${s#*:}
+			got=$("$TOP/tools/fwu-dryrun.sh" "$img" "${s%%:*}" 2>&1 | sed -n 's/^ exit code \([0-9]*\),.*/\1/p')
+			title=$("$TOP/tools/fwu-dryrun.sh" "$img" "${s%%:*}" 2>&1 | sed -n "s/^ \(${s%%:*}\. .*\)/\1/p")
+			[ "$got" = "$want" ] && ok "$tag: $title -> exit $got" || bad "$tag: $title" "exit '$got', expected $want"
+		done
 	done
 }
 

@@ -26,7 +26,7 @@ export SOURCE_DATE_EPOCH
 
 mkdir -p "$BIN_DIR"
 # Only the current build in bin/ (older revisions would be ambiguous).
-rm -f "$BIN_DIR/$NIJIKA_DISTRO"-*-"$BOARD"-*.bin "$BIN_DIR/sha256sums"
+rm -f "$BIN_DIR/$NIJIKA_DISTRO"-*-"$BOARD"-*.bin
 
 # --- factory (stock web GUI) -------------------------------------------------
 work="$BUILD_DIR/fw-factory"
@@ -93,4 +93,5 @@ EOF
 "$FWTOOL" -q -i /dev/null "$sysupgrade" || die "metadata check failed on $sysupgrade"
 log "sysupgrade: $sysupgrade ($(stat -c %s "$sysupgrade") bytes)"
 
-( cd "$BIN_DIR" && sha256sum "$(basename "$factory")" "$(basename "$sysupgrade")" > sha256sums )
+# every image in bin/ (A1 and B1 builds side by side)
+( cd "$BIN_DIR" && sha256sum "$NIJIKA_DISTRO"-*.bin > sha256sums )

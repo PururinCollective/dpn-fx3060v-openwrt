@@ -58,9 +58,10 @@ PON, OMCI, WAN, WiFi and VoIP from the existing configuration (MIB).
   firewalled to the router itself unless you set `nijika boa lan`; LuCI owns
   port 80.
 * **DNS over HTTPS** for the LAN and the router, on by default with
-  `https://b.hitoha.moe/dns-query`. The stock DNS server keeps serving the LAN
-  and sends every lookup to a local `https-dns-proxy`, except the ISP's own
-  domains (voice/IMS, TR-069), so phone and remote management keep working.
+  `https://b.hitoha.moe/dns-query`. AdGuard `dnsproxy` is the DNS server on
+  port 53. The stock DNS server (dnsmasq) moves to 127.0.0.1 and answers only
+  the ISP's own domains (voice/IMS, TR-069) and reverse lookups of private
+  addresses with the ISP's DNS, so phone and remote management keep working.
 * **Dynamic DNS** (Services > DDNS) in place of the stock client: the stock
   list (DynDNS, No-IP, ChangeIP, GnuDIP, Dynu, FreeDNS; DtDNS closed in 2018)
   plus freedns.afraid.org by update URL and Cloudflare (e-mail + global API
@@ -268,7 +269,7 @@ helper ([docs/BOA.md](docs/BOA.md)): `zig cc` builds it for the stock glibc
 2.30; uv fetches zig 0.15.2 from PyPI (about 90 MB, once) on first use.
 
 ```bash
-git clone <this repo> && cd dpn-fx3060v-a1-openwrt
+git clone <this repo> && cd dpn-fx3060v-openwrt
 cp /path/to/DPN-FX3060V_V1.1.2_20231108_1050_XSTP.bin stock/
 ./build.sh
 ```
@@ -346,7 +347,7 @@ never overwritten.
   board (`dlink,dpn-fx3060v-a1`) and the image CRC from the fwtool metadata. The
   new bank is tried once (60 s U-Boot watchdog) and committed after a good boot;
   OpenWrt settings are kept unless `-n` is given.
-* **One bank keeps the stock firmware**: at least V1.1.2 on the A1 (V2.0.7 on
+* **One bank keeps the stock firmware**: at least V1.1.2 on the A1 (V2.0.6 on
   the B1). NijikaWrt in both banks, or an older stock bank, is `[FAIL]` in
   `nijika boot`: write the stock firmware back to one bank. This is a
   condition for test reports, issues and pull requests (AGENTS.md section 10).
@@ -432,7 +433,8 @@ nijika banner | version | rtk [cmd]
 | `doh.enabled` | `1` | DNS over HTTPS for the LAN and the router |
 | `doh.resolver_url` | `https://b.hitoha.moe/dns-query` | RFC 8484 resolver |
 | `doh.bootstrap_dns` | `1.1.1.1,8.8.8.8` | plain DNS used only to look up the resolver's host name |
-| `doh.listen_port` | `5053` | local port of the proxy (127.0.0.1) |
+| `doh.stock_port` | `5054` | port of the stock dnsmasq (127.0.0.1) while `dnsproxy` serves port 53 |
+| `doh.cache_size` | `1048576` | `dnsproxy` cache, in bytes |
 | `ddns.enabled` | `1` | dynamic DNS (Services > DDNS) for the enabled `ddns_host` entries |
 | `ddns.interface` | `auto` | WAN whose address is published: `auto` = the default route's (`ppp0`), or an interface name |
 | `ddns.ip_url` | `http://ip1.dynupdate.no-ip.com/`, `https://api.ipify.org/`, `https://ipv4.icanhazip.com/` | where the public address is asked when the WAN's is not public (CGNAT, private, reserved) |
@@ -542,7 +544,7 @@ the stock configuration (PPPoE, WiFi keys) and is readable by root only.
   animation are not changed, and the name "nijika" / "NijikaWrt" is not
   removed or replaced, also in forks.
 * **Forks and copies**: a build that is not from
-  `github.com/PururinCollective/dpn-fx3060v-a1-openwrt` shows
+  `github.com/PururinCollective/dpn-fx3060v-openwrt` shows
   `Nijika Firmware r<n>, <stock version>, Open PON Foundation (project lead
   by Anime4000/RTL960x)` on the LuCI login page and on Status > Overview
   (`scripts/assemble.sh`). Keep it.

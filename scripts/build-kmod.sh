@@ -42,7 +42,13 @@ KSTOCK="$BUILD_DIR/kmod/stock-kernel"
 # Options that differ between the SDK tree's Kconfig and D-Link's tree:
 # symbols only one of them knows (drivers, board, ISP flags) and the
 # compiler identity. Checked: none of them is used in a header.
+# B1 (stock V2.0.6): the VoIP board and the WiFi front-end modules are
+# choice values only D-Link's tree knows (RTK_VOIP_GPIO_CA8277_04,
+# WLAN0_FEM_RTK66587_BPF, WLAN1_FEM_RTK66287); olddefconfig takes the SDK
+# defaults instead. Used only by the VoIP GPIO driver and the WiFi driver's
+# flash code, not by the modules built here.
 KCONFIG_DRIFT='CC_VERSION_TEXT|LD_VERSION|NETLINK_END_DUMP_WHEN_TRUNCATED|SHARE_XSTAL|RTK_SKB_DATA_PAGE_SIZE_2K_MODE|RTW_EFEM_IDENTIFY_WITH_FLASH|TM|ARM64_CRYPTO'
+KCONFIG_DRIFT="$KCONFIG_DRIFT|RTK_VOIP_GPIO_(CA8277_04|9607_IAD_V00)|WLAN[01]_FEM_(RTK66587_BPF|RTK66287|RTC7676D)"
 
 # --- toolchain ---------------------------------------------------------------
 

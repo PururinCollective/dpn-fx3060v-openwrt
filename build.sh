@@ -11,11 +11,11 @@
 # and the stock firmware .bin in ./stock/ (see stock/README.md).
 #
 # Rules before a build, a pull request or an issue (AGENTS.md sections 9-11):
-#   - Sync the checkout with github.com/PururinCollective/dpn-fx3060v-a1-openwrt
+#   - Sync the checkout with github.com/PururinCollective/dpn-fx3060v-openwrt
 #     (git pull --ff-only). The build fetches origin and warns when the
 #     checkout is behind.
 #   - One firmware bank of the device keeps the stock D-Link firmware,
-#     DEVICE_STOCK_MIN or newer (A1: V1.1.2, B1: V2.0.7). NijikaWrt (OpenWrt)
+#     DEVICE_STOCK_MIN or newer (A1: V1.1.2, B1: V2.0.6). NijikaWrt (OpenWrt)
 #     in both banks is [FAIL] (`nijika boot` on the device): write the stock
 #     firmware back first. The build stops on stock firmware older than
 #     DEVICE_STOCK_MIN (scripts/extract-stock.sh).

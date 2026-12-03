@@ -63,18 +63,21 @@ nijika_githash() {
 # The original repository. A build from any other source (a fork, a copy, an
 # archive without git) shows the attribution notice on the LuCI login page and
 # on Status > Overview. Do not remove or weaken this check or the notice.
-NIJIKA_UPSTREAM="PururinCollective/dpn-fx3060v-a1-openwrt"
+NIJIKA_UPSTREAM="PururinCollective/dpn-fx3060v-openwrt"
+# The name before the rename (2026-12-04): GitHub redirects it to the same
+# repository, and checkouts cloned before the rename still use it.
+NIJIKA_UPSTREAM_OLD="PururinCollective/dpn-fx3060v-a1-openwrt"
 NIJIKA_NOTICE_FMT="Nijika Firmware %s, %s, Open PON Foundation (project lead by Anime4000/RTL960x)"
 NIJIKA_NOTICE_FILES="www/luci-static/resources/view/status/include/11_nijika_notice.js"
 NIJIKA_NOTICE_LOGIN="usr/share/ucode/luci/template/themes/footstrap/sysauth.ut"
 NIJIKA_NOTICE_BOOTSTRAP="usr/share/ucode/luci/template/themes/bootstrap/sysauth.ut"
 
 # nijika_origin -> upstream | fork. upstream: the git remote "origin" of this
-# checkout is the original repository on GitHub.
+# checkout is the original repository on GitHub (current or former name).
 nijika_origin() {
 	local url
 	url=$(git -C "$TOPDIR" remote get-url origin 2>/dev/null) || { echo fork; return 0; }
-	if printf '%s\n' "$url" | grep -qiE "^(https://|ssh://git@|git@)github\.com[:/]${NIJIKA_UPSTREAM}(\.git)?/?$"; then
+	if printf '%s\n' "$url" | grep -qiE "^(https://|ssh://git@|git@)github\.com[:/](${NIJIKA_UPSTREAM}|${NIJIKA_UPSTREAM_OLD})(\.git)?/?$"; then
 		echo upstream
 	else
 		echo fork

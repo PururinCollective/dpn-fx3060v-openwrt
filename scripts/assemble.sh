@@ -81,10 +81,11 @@ else
 fi
 # The opkg -> apk cheat sheet printed at every login (base-files).
 rm -f "$R/etc/profile.d/apk-cheatsheet.sh"
-# https-dns-proxy runs from nijika-doh; the package's own service is built
-# around OpenWrt's dnsmasq and nftables, which this image does not have.
-rm -f "$R/etc/init.d/https-dns-proxy" "$R"/etc/rc.d/[SK]*https-dns-proxy \
-	"$R/etc/config/https-dns-proxy" "$R/etc/uci-defaults/50-https-dns-proxy-migrate-options.sh"
+# dnsproxy runs from nijika-doh (/usr/libexec/nijika/dnsproxy-run); the
+# package's own service and its UCI config are not used.
+rm -f "$R/etc/init.d/dnsproxy" "$R"/etc/rc.d/[SK]*dnsproxy \
+	"$R/etc/config/dnsproxy" "$R/etc/uci-defaults/80-dnsproxy-migration"
+[ -x "$R/usr/bin/dnsproxy" ] || die "dnsproxy is missing from the image (OPENWRT_PKGS_ADD)"
 
 # Login banner: NijikaWrt renderer instead of `cat /etc/banner`.
 sed -i 's|^\[ -f /etc/banner \] && cat /etc/banner$|if [ -x /usr/libexec/nijika/banner ] \&\& [ -z "$FAILSAFE" ]; then /usr/libexec/nijika/banner; elif [ -f /etc/banner ]; then cat /etc/banner; fi|' \
