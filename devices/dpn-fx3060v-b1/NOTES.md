@@ -31,6 +31,16 @@ bank 0 NijikaWrt r50 (committed), bank 1 stock `DPN-FX3060V_V2.0.6`.
   firmware that does not verify the signature (V2.0.2 and earlier), or over
   SSH (`tools/ssh-flash.py`), which runs `fwu.sh` from the stock shell and
   does not reach the web server check.
+* The stock web GUI enables SSH on *Advance -> Remote Access*: the page
+  `/rmtacc.asp` posts `/boaform/formSAC`, the Secure Shell(SSH) LAN boxes are
+  `l_ssh` (IPv4) and `l_ssh6` (IPv6), value 1 (WAN `w_ssh` / `w_ssh6`, ports
+  `w_ssh_port` / `w_ssh_port6` default 22). The web GUI and SSH share the user
+  name and password, and boa authenticates with HTTP Basic (no login form).
+  When SSH does not answer, `tools/ssh-flash.py` reads that page, ticks the
+  SSH LAN boxes for IPv4 and IPv6, posts the form (with the `postSecurityFlag`
+  checksum boa checks) and retries SSH. The boa form handler has no
+  "passwords not factory default" guard (that check is in the page script
+  only), so the enable works on a default-password unit.
 * First install: `fwu.sh` from the stock shell (README, "B1 first install
   from the stock shell"). Stock console: login, then the D-Link CLI `>`, `sh`
   for the shell; the console logs out after an idle time.

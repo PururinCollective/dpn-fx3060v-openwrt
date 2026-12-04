@@ -14,9 +14,12 @@ DPN-FX3060V factory image (the NijikaWrt -factory.bin included).
 The image always goes to the inactive bank; the running firmware is never
 overwritten.
 
-Secure Shell (SSH) must be enabled on the router first. On the stock GUI:
-Advance -> Remote Access -> Secure Shell(SSH), tick the LAN box and Apply
-Changes (the DPN-FX3060V V2.0.6 default has SSH on for the LAN).
+Secure Shell (SSH) must be enabled on the router. On the stock GUI:
+Advance -> Remote Access -> Secure Shell(SSH), tick the LAN box for IPv4 and
+IPv6 and Apply Changes. When SSH does not answer, this tool enables it through
+the stock web GUI by itself (the web GUI and SSH share the user name and
+password): it posts the Remote Access form with the SSH LAN boxes ticked, then
+retries the SSH login. Pass --no-web-enable to skip that step.
 
 Auto login: the default account is "tmadmin" with the password "Adm@XXXX",
 where XXXX is the last four hexadecimal digits of the router's MAC address in
@@ -30,9 +33,10 @@ the last four digits are 7E45, so the password is "Adm@7E45". When the
 "tmadmin" login fails, the stock password has been changed: the tool reports
 this and asks for the password.
 
-Requirements: python3 and paramiko (pip install paramiko). The router needs
-"curl", which the stock firmware has; the tool serves the image over HTTP on
-the LAN for the router to fetch.
+Requirements: python3 and paramiko (pip install paramiko); the web GUI step
+uses the Python standard library only. The router needs "curl", which the
+stock firmware has; the tool serves the image over HTTP on the LAN for the
+router to fetch.
 
 Usage:
     tools/ssh-flash.py --image DPN-FX3060V_V2.0.6_unlocked.bin
@@ -42,14 +46,21 @@ Usage:
 import argparse
 import getpass
 import hashlib
+import http.cookiejar
 import http.server
 import os
 import re
 import socket
+import ssl
+import string
 import subprocess
 import sys
 import threading
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from html.parser import HTMLParser
 
 DEFAULT_HOST = "192.168.0.1"
 DEFAULT_USER = "tmadmin"
@@ -232,6 +243,242 @@ def connect(host, port, user, password):
     return client
 
 
+# --- enable SSH through the stock web GUI (boa) ------------------------------
+# When SSH does not answer, the service is off in the stock web GUI
+# (Advance -> Remote Access -> Secure Shell(SSH)). The web GUI uses the same
+# user name and password as SSH. This posts the Remote Access form (boa
+# formSAC) with the SSH LAN boxes ticked, for IPv4 and IPv6, then the caller
+# retries the SSH login. The form is read live, so the checkbox field names
+# are taken from the page the router serves, not hardcoded.
+
+# The Remote Access page candidates (the form's "submit-url" is /rmtacc.asp).
+RMTACC_PAGES = ("/rmtacc.asp", "/admin/rmtacc.asp")
+
+# encodeURIComponent keeps A-Za-z0-9 and -_.!~*'() ; the page's postTableEncrypt
+# then escapes ! ' ( ) ~ and turns a space into "+". The net unescaped set:
+_JS_SAFE = frozenset(string.ascii_letters + string.digits + "-_.*")
+
+
+def js_urlencode(value):
+    """URL-encode as the stock web GUI's postTableEncrypt does."""
+    out = []
+    for b in str(value).encode("utf-8"):
+        ch = chr(b)
+        if ch in _JS_SAFE:
+            out.append(ch)
+        elif ch == " ":
+            out.append("+")
+        else:
+            out.append("%%%02X" % b)
+    return "".join(out)
+
+
+def boa_postsecurity_csum(prefix):
+    """The postSecurityFlag checksum boa computes over the posted form.
+
+    A 16-bit one's-complement sum over the body as 32-bit big-endian words,
+    the same arithmetic as postTableEncrypt (common_sub.js) and boa
+    (asp_page.c). "prefix" is the posted body up to the postSecurityFlag
+    field, which is what boa checksums.
+    """
+    data = prefix.encode("latin1")
+    n = len(data)
+    csum = 0
+    i = 0
+    while i < n:
+        if i + 4 > n:
+            if i < n:
+                csum += data[i] << 24
+            if i + 1 < n:
+                csum += data[i + 1] << 16
+            if i + 2 < n:
+                csum += data[i + 2] << 8
+            break
+        csum += ((data[i] << 24) + (data[i + 1] << 16)
+                 + (data[i + 2] << 8) + data[i + 3])
+        i += 4
+    csum &= 0xffffffff
+    csum = (csum & 0xffff) + (csum >> 16)
+    csum &= 0xffff
+    return (~csum) & 0xffff
+
+
+class _FormCollector(HTMLParser):
+    """Collect the controls of every <form> on a boa page, in document order."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.forms = []
+        self._form = None
+        self._select = None
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "form":
+            self._form = {"action": a.get("action", ""),
+                          "method": (a.get("method") or "get").lower(),
+                          "controls": []}
+            self.forms.append(self._form)
+        elif self._form is None:
+            return
+        elif tag == "input":
+            self._form["controls"].append({
+                "kind": "input",
+                "type": (a.get("type") or "text").lower(),
+                "name": a.get("name"),
+                "value": a.get("value", ""),
+                "checked": "checked" in a,
+                "disabled": "disabled" in a,
+            })
+        elif tag == "textarea":
+            self._form["controls"].append({
+                "kind": "input", "type": "text", "name": a.get("name"),
+                "value": a.get("value", ""), "checked": False,
+                "disabled": "disabled" in a})
+        elif tag == "select":
+            self._select = {"kind": "select", "name": a.get("name"),
+                            "disabled": "disabled" in a, "value": None,
+                            "first": None}
+            self._form["controls"].append(self._select)
+        elif tag == "option" and self._select is not None:
+            val = a.get("value", "")
+            if self._select["first"] is None:
+                self._select["first"] = val
+            if "selected" in a:
+                self._select["value"] = val
+
+    def handle_endtag(self, tag):
+        if tag == "select":
+            self._select = None
+        elif tag == "form":
+            self._form = None
+
+
+def _pick_sac_form(forms):
+    """Return the form that carries the SSH checkboxes, or None."""
+    def has_ssh(form):
+        return any(c.get("name") and "ssh" in c["name"].lower()
+                   and c["kind"] == "input" and c["type"] == "checkbox"
+                   for c in form["controls"])
+    for form in forms:
+        if "formsac" in form["action"].lower() and has_ssh(form):
+            return form
+    for form in forms:
+        if has_ssh(form):
+            return form
+    return None
+
+
+def build_sac_post(form, enable_names):
+    """Serialise the Remote Access form with enable_names ticked.
+
+    Mirrors the browser: disabled controls and unchecked boxes are left out,
+    text and hidden fields keep their served value, the Apply button ("set")
+    is included. The postSecurityFlag checksum is computed over the result.
+    """
+    fields = []
+    for c in form["controls"]:
+        name = c.get("name")
+        if not name or c.get("disabled") or name == "postSecurityFlag":
+            continue
+        if c["kind"] == "select":
+            val = c["value"] if c["value"] is not None else (c["first"] or "")
+            fields.append((name, val))
+            continue
+        t = c["type"]
+        if t in ("checkbox", "radio"):
+            if c["checked"] or name in enable_names:
+                fields.append((name, c["value"] or "1"))
+        elif t == "submit":
+            if name:            # the clicked Apply button (name "set")
+                fields.append((name, c["value"]))
+        elif t in ("button", "reset", "image", "file"):
+            continue
+        else:                   # text, hidden, password, number, ...
+            fields.append((name, c["value"]))
+    prefix = "".join("%s=%s&" % (js_urlencode(n), js_urlencode(v))
+                     for n, v in fields)
+    csum = boa_postsecurity_csum(prefix)
+    return prefix + "postSecurityFlag=" + str(csum)
+
+
+def _web_opener(user, password, bases):
+    pwmgr = urllib.request.HTTPPasswordMgrWithDefaultRealm()
+    for base in bases:
+        pwmgr.add_password(None, base + "/", user, password)
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    return urllib.request.build_opener(
+        urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
+        urllib.request.HTTPBasicAuthHandler(pwmgr),
+        urllib.request.HTTPDigestAuthHandler(pwmgr),
+        urllib.request.HTTPSHandler(context=ctx))
+
+
+def web_enable_ssh(host, user, password, want_wan=False, timeout=20):
+    """Enable SSH on the stock web GUI Remote Access page.
+
+    Returns "ok", "auth" (the GUI rejected the credentials), "nopage" (no
+    Remote Access form found) or "error: <detail>".
+    """
+    bases = ["http://%s" % host, "https://%s" % host]
+    opener = _web_opener(user, password, bases)
+    hdrs = {"User-Agent": "nijika-ssh-flash"}
+
+    page_url = form = None
+    for base in bases:
+        for pg in RMTACC_PAGES:
+            url = base + pg
+            try:
+                resp = opener.open(urllib.request.Request(url, headers=hdrs),
+                                   timeout=timeout)
+                data = resp.read().decode("latin1", "replace")
+            except urllib.error.HTTPError as e:
+                if e.code in (401, 403):
+                    return "auth"
+                continue
+            except Exception:
+                continue
+            collector = _FormCollector()
+            collector.feed(data)
+            form = _pick_sac_form(collector.forms)
+            if form:
+                page_url = url
+                break
+        if form:
+            break
+    if not form:
+        return "nopage"
+
+    ssh_boxes = [c["name"] for c in form["controls"]
+                 if c["kind"] == "input" and c["type"] == "checkbox"
+                 and c.get("name") and "ssh" in c["name"].lower()]
+    enable = {n for n in ssh_boxes if n.lower().startswith("l")}  # LAN v4+v6
+    if want_wan:
+        enable |= {n for n in ssh_boxes if n.lower().startswith("w")}
+    if not enable:
+        return "error: no SSH checkbox on %s" % page_url
+    info("web GUI: ticking %s on %s"
+         % (", ".join(sorted(enable)), page_url))
+
+    action = urllib.parse.urljoin(page_url, form["action"])
+    body = build_sac_post(form, enable).encode("latin1")
+    req = urllib.request.Request(
+        action, data=body, headers={
+            "Content-Type": "application/x-www-form-urlencoded",
+            "Referer": page_url, "User-Agent": "nijika-ssh-flash"})
+    try:
+        opener.open(req, timeout=timeout).read()
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            return "auth"
+        return "error: HTTP %d from %s" % (e.code, action)
+    except Exception as e:
+        return "error: %s" % e
+    return "ok"
+
+
 def main():
     ap = argparse.ArgumentParser(
         description="Install a DPN-FX3060V factory image over SSH from the "
@@ -247,6 +494,11 @@ def main():
                     help="login password (default: derived from the MAC)")
     ap.add_argument("--bank", type=int, choices=(0, 1), default=None,
                     help="target bank (default: the inactive bank)")
+    ap.add_argument("--no-web-enable", action="store_true",
+                    help="do not enable SSH through the web GUI when it is off")
+    ap.add_argument("--ssh-wan", action="store_true",
+                    help="when enabling SSH through the web GUI, also open it "
+                         "on the WAN (LAN only by default)")
     ap.add_argument("--yes", action="store_true",
                     help="do not ask before writing the firmware")
     args = ap.parse_args()
@@ -257,10 +509,6 @@ def main():
         import paramiko  # noqa: F401
     except ImportError:
         die("paramiko is required: pip install paramiko")
-
-    info("Secure Shell (SSH) must be enabled on the router.")
-    info("Stock GUI: Advance -> Remote Access -> Secure Shell(SSH), LAN, "
-         "Apply Changes.")
 
     local_md5 = md5_file(args.image)
     info("image: %s (%d bytes, md5 %s)"
@@ -275,7 +523,12 @@ def main():
         password = default_password(args.host)
         asked = False
 
+    conn_errors = (paramiko.ssh_exception.NoValidConnectionsError,
+                   paramiko.SSHException, socket.timeout, TimeoutError,
+                   ConnectionError, OSError)
     client = None
+    web_enabled = False     # SSH was turned on through the web GUI
+    retries_left = 0        # reconnect attempts left after enabling SSH
     while client is None:
         try:
             info("connecting to %s@%s" % (args.user, args.host))
@@ -287,8 +540,44 @@ def main():
             password = getpass.getpass(
                 "password for %s@%s: " % (args.user, args.host))
             asked = True
-        except Exception as e:
-            die("connection failed: %s" % e)
+        except conn_errors as e:
+            # SSH did not answer: the service is probably off. Enable it
+            # through the stock web GUI (same credentials), then retry.
+            if web_enabled:
+                if retries_left > 0:
+                    retries_left -= 1
+                    time.sleep(3)
+                    continue
+                die("SSH still does not answer on %s:%d after the web GUI "
+                    "enabled it (%s)." % (args.host, args.port, e))
+            if args.no_web_enable:
+                die("could not reach SSH on %s:%d (%s).\n"
+                    "  Enable it on the stock GUI: Advance -> Remote Access "
+                    "-> Secure Shell(SSH),\n"
+                    "  tick the LAN box for IPv4 and IPv6, Apply Changes; "
+                    "then run this tool again." % (args.host, args.port, e))
+            info("SSH did not answer on %s:%d; enabling it through the stock "
+                 "web GUI." % (args.host, args.port))
+            result = web_enable_ssh(args.host, args.user, password,
+                                    want_wan=args.ssh_wan)
+            if result == "auth":
+                if not asked:
+                    info("the web GUI rejected \"%s\": the stock password has "
+                         "been changed." % args.user)
+                password = getpass.getpass(
+                    "password for %s@%s: " % (args.user, args.host))
+                asked = True
+                continue    # retry the web GUI with the new password
+            if result != "ok":
+                die("could not enable SSH through the web GUI (%s).\n"
+                    "  Enable it by hand: Advance -> Remote Access -> Secure "
+                    "Shell(SSH),\n"
+                    "  tick the LAN box for IPv4 and IPv6, Apply Changes."
+                    % result)
+            web_enabled = True
+            retries_left = 4
+            info("SSH enabled through the web GUI; waiting for the service.")
+            time.sleep(4)
     info("logged in")
 
     # --- enter the stock shell ----------------------------------------------
