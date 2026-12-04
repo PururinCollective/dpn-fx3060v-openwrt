@@ -86,11 +86,15 @@ The kernel identifies the running bank by `root=31:8` (bank 0) or `root=31:11`
 
 ### Factory (`*-factory.bin`), stock D-Link compatible
 
-Plain GNU tar, same as D-Link's. The stock web GUI flashes it:
+Plain GNU tar, same as D-Link's. The stock web GUI flashes it on the A1. On
+the B1 the web GUI of stock V2.0.6 and later checks an RSA-2048 signature of
+D-Link's (`Firmware signature verified failed, skip upgrading`) and never runs
+`fwu.sh`; the B1 runs `fwu.sh` from the stock shell (README, "B1 first
+install"):
 
 | member | |
 |---|---|
-| `fwu.sh` | upgrade script run by the stock web GUI: `sh fwu.sh <bank> <tar>`. Checks the running firmware is the stock firmware of the image's revision and at least its minimum version (`IMG_STOCK_MIN`, AGENTS.md section 10), never writes the running bank (from `root=`), verifies md5 and sizes against the target volumes (kernel ≤ 6 MiB) before writing, grows a too small target `ubi_r` to `ROOTFS_MAX` with `ubirsvol` when enough erase blocks are free (B1: 25 MiB volumes), and marks `rootfs_data` for a wipe (factory install = OpenWrt defaults) |
+| `fwu.sh` | upgrade script run by the stock web GUI (A1) or from the stock shell (B1): `sh fwu.sh <bank> <tar>`. Checks the running firmware is the stock firmware of the image's revision and at least its minimum version (`IMG_STOCK_MIN`, AGENTS.md section 10), never writes the running bank (from `root=`), verifies md5 and sizes against the target volumes (kernel ≤ 6 MiB) before writing, grows a too small target `ubi_r` to `ROOTFS_MAX` with `ubirsvol` when enough erase blocks are free (B1: 25 MiB volumes), and marks `rootfs_data` for a wipe (factory install = OpenWrt defaults) |
 | `dtb` | device tree → `ubi_DTB<n>` |
 | `kimage` | FIT image (lzma kernel + fdt) → `ubi_k<n>` |
 | `rootfs` | squashfs (xz) → `ubi_r<n>`, max 73400320 bytes |

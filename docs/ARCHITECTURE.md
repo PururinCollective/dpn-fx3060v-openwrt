@@ -456,7 +456,8 @@ shared with the stock bank, which therefore boots with the same switches.
 ## A/B upgrades
 
 Two images come out of one build (see [FLASH_LAYOUT.md](FLASH_LAYOUT.md)):
-`-factory.bin` (stock tar with `fwu.sh`, for the D-Link web GUI) and
+`-factory.bin` (stock tar with `fwu.sh`, for the D-Link web GUI on the A1 and
+the stock shell on the B1) and
 `-sysupgrade.bin` (OpenWrt NAND sysupgrade tar + fwtool metadata).
 `/usr/lib/nijika/fw.sh` detects the format, and `/lib/upgrade/platform.sh`
 replaces the armsr disk logic:

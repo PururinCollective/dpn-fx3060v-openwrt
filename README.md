@@ -251,7 +251,7 @@ the U-Boot bank logic.
 | Revision | | Profile |
 |---|---|---|
 | A1 | 4× GbE, stock firmware V1.x: supported and tested | `devices/dpn-fx3060v-a1` |
-| B1 | 2.5GbE port (RTL8221B), stock firmware V2.x: not yet | see [docs/PORTING.md](docs/PORTING.md) |
+| B1 | 2.5GbE port (RTL8221B), stock firmware V2.x: bring-up, boots on one test unit, first install from the serial console | `devices/dpn-fx3060v-b1` ([docs/PORTING.md](docs/PORTING.md)) |
 
 Images are built per revision (`DEVICE=` in `build.conf`) because they carry
 that revision's stock kernel and device tree. The installers compare the
@@ -281,6 +281,7 @@ cp /path/to/DPN-FX3060V_V1.1.2_20231108_1050_XSTP.bin stock/
 | Image | Format | Flash with |
 |---|---|---|
 | `NijikaWrt-r<N>-25.12.5-dlink_dpn-fx3060v-a1-factory.bin` | stock D-Link tar: `fwu.sh dtb kimage rootfs fwu_ver hw_ver md5.txt` | the **stock D-Link web GUI** (first install) |
+| `NijikaWrt-r<N>-25.12.5-dlink_dpn-fx3060v-b1-factory.bin` | same format | the **stock shell on the serial console** (first install, [B1 install](#b1-first-install-from-the-stock-shell)) |
 | `NijikaWrt-r<N>-25.12.5-dlink_dpn-fx3060v-a1-sysupgrade.bin` | OpenWrt NAND sysupgrade tar: `sysupgrade-dlink_dpn-fx3060v-a1/{CONTROL,kernel,root,dtb}` + fwtool metadata | **NijikaWrt**: `sysupgrade`, LuCI, `nijika upgrade` |
 
 Steps can be run on their own: `./build.sh fetch stock kmod rootfs assemble
@@ -329,15 +330,18 @@ reuses its `kimage`, `dtb` and `rootfs`.
 Either image always goes to the **inactive** bank; the running firmware is
 never overwritten.
 
-* **First install, from stock firmware: `-factory.bin`.** Use *Management →
+* **First install, from stock firmware: `-factory.bin`.** A1: use *Management →
   Upgrade Firmware* in the D-Link web GUI. The stock `boa` runs our `fwu.sh`,
   which checks md5 and writes `ubi_{DTB,k,r}<n>`. The stock GUI rejects the
-  sysupgrade image because it has no `fwu.sh`.
+  sysupgrade image because it has no `fwu.sh`. B1: the web GUI of stock
+  V2.0.6 and later accepts only images signed by D-Link, so the first install
+  runs `fwu.sh` from the stock shell on the serial console
+  ([B1 install](#b1-first-install-from-the-stock-shell)).
 * **Keeping stock + NijikaWrt side by side (recommended): update from the stock
   bank with `-factory.bin`.** There are only two banks. Boot the stock bank
   (`nijika boot <stock bank>`), then upload the new `-factory.bin` in the stock
-  GUI. It replaces the old NijikaWrt in the other bank, and OpenWrt settings
-  start fresh.
+  GUI (A1) or install it from the stock shell (B1). It replaces the old
+  NijikaWrt in the other bank, and OpenWrt settings start fresh.
 * **Updates from NijikaWrt: `-sysupgrade.bin`** (sysupgrade, LuCI *System →
   Backup / Flash Firmware* or *Nijika → Firmware Banks*, `nijika upgrade`) always
   write the **other** bank. If that bank holds the stock D-Link firmware, they
@@ -369,6 +373,64 @@ First boot:
   8080 and HTTPS 443 (router-only by default; `nijika boa lan` opens it to the LAN).
 * SSH: `ssh root@192.168.0.1`. Serial console (ttyS0): press Enter for a root
   shell; no login, like OpenWrt (`system.@system[0].ttylogin=0`).
+
+### B1 first install from the stock shell
+
+The web GUI of stock V2.0.6 and later (the B1 minimum, V2.0.7 is the retail
+firmware) checks an RSA-2048 signature of D-Link's on the uploaded image and
+rejects any other image before it runs `fwu.sh` (UART: `Firmware signature
+verified failed, skip upgrading`). The first install on a B1 therefore runs
+the same `fwu.sh` from the stock shell. The installer makes the same checks
+as on the web path (stock minimum, switch PHY IDs, running bank, md5, volume
+sizes) and grows the 25 MiB `ubi_r` of the target bank (devices/dpn-fx3060v-b1/NOTES.md).
+
+Requirements: the serial console (ttyS0, 115200 8N1, keep a log), the stock
+console login, a PC on the LAN (for example 192.168.0.2) with a TFTP server
+that serves the B1 `-factory.bin`.
+
+1. Log in on the stock console. At the D-Link CLI prompt `>`, enter `sh` for
+   the shell. The stock console logs out after an idle time; log in again
+   when the `login:` prompt is back.
+2. Find the running bank: `root=31:8` in `/proc/cmdline` is bank 0,
+   `root=31:11` is bank 1. The target bank is the other one.
+3. Copy the image to `/tmp`. The stock `tftp` client is interactive:
+
+   ```
+   cd /tmp
+   tftp 192.168.0.2 69
+   tftp> binary
+   tftp> get NijikaWrt-r<N>-25.12.5-dlink_dpn-fx3060v-b1-factory.bin /tmp/img.tar
+   tftp> quit
+   md5sum /tmp/img.tar
+   ```
+
+   Compare the md5 with the md5 of the file on the PC.
+4. Run the installer for the target bank (here bank 0):
+
+   ```
+   tar xf /tmp/img.tar fwu.sh
+   sh fwu.sh 0 /tmp/img.tar
+   ```
+
+   It ends with `[+] Successfully updated image 0!!`. A failure before
+   `[~] writing ...` means nothing was written (docs/RECOVERY.md).
+5. Set the trial boot and the commit, then reboot:
+
+   ```
+   nv setenv sw_tryactive 0
+   nv setenv sw_updater nijika
+   reboot
+   ```
+
+   U-Boot boots bank 0 once with the 60 s watchdog. After a good boot the
+   stock `fw_loaded.sh` commits bank 0 because `sw_updater` is set. Without
+   it, bank 0 is not committed and the next reboot returns to the stock bank.
+6. Check on NijikaWrt: `nijika boot` shows `sw_commit : 0`, `sw_tryactive :
+   2` and `[ OK ] bank 1: stock firmware DPN-FX3060V_V2.0.x`. `/overlay` is
+   mounted (`grep overlay /proc/mounts`).
+
+Later updates use `-sysupgrade.bin` from NijikaWrt (sysupgrade, LuCI,
+`nijika upgrade`), which never go through the stock web GUI.
 
 ## How it works
 

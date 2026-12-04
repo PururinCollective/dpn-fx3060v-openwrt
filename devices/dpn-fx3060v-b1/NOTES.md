@@ -7,8 +7,41 @@ ttyS0 115200 8N1) and read-only commands on the stock shell (`diag`,
 `device.conf`. The image is built from stock `DPN-FX3060V_V2.0.6`
 (2024-11-21). V2.0.7 is the retail firmware.
 
-Status: profile from the stock firmware only. No NijikaWrt boot on a B1
-yet (AGENTS.md section 12: the UART log of every boot of the bring-up).
+Status: bring-up. NijikaWrt r49 and r50 booted on the test unit (2026-12-04,
+UART logs kept for the pull request, AGENTS.md section 12). Test unit now:
+bank 0 NijikaWrt r50 (committed), bank 1 stock `DPN-FX3060V_V2.0.6`.
+
+## First install
+
+* The web GUI of stock V2.0.6 verifies an RSA-2048 signature on the uploaded
+  image (256-byte trailer) before it runs `fwu.sh`. A NijikaWrt image fails:
+  `EVP_DigestVerifyFinal failed`, `Firmware signature verified failed, skip
+  upgrading`, GUI `Update firmware failed!(Invalid file)`. Stock V2.0.2 has
+  no such check (its web GUI ran `fwu.sh`), but a V2.0.2 stock bank is below
+  the B1 minimum V2.0.6.
+* First install: `fwu.sh` from the stock shell (README, "B1 first install
+  from the stock shell"). Stock console: login, then the D-Link CLI `>`, `sh`
+  for the shell; the console logs out after an idle time.
+* Stock V2.0.6 busybox 1.22.1: interactive `tftp` client (`binary`, `get`,
+  `quit`), no `wget`, no `sort`, `df` without `-h`, `tail` without `-1`.
+* `nv setenv sw_updater nijika` before the reboot: the stock `fw_loaded.sh`
+  then commits the trial bank (`sw_updater is nijika`, `sw_active and
+  sw_commit are different and updater is NOT OMCI`). Without it the trial
+  bank is not committed and the next reboot returns to the stock bank.
+
+## First boot
+
+* r49: kernel, procd and the vendor stack up, LuCI on 192.168.0.1, `nijika
+  hw` matches the profile. The overlay did not mount: `/dev/ubi0_120` did not
+  exist when `mount_root` ran (error -22), so `/etc` was read-only. Fixed in
+  r50: preinit `75_nijika_rootfs_data` creates the device node from
+  `/sys/class/ubi/ubi0_120/dev`.
+* r50: `mount_root: switching to ubifs overlay`, `/overlay` UBIFS 48 MiB
+  (`rootfs_data`), bank 0 committed by `fw_loaded.sh`, PON O5.1, RX -13.84
+  dBm, TX 2.62 dBm.
+* Open point: stock rc3 calls `/bin/checkomci`, which the B1 rootfs does not
+  have (`/etc/nijika/rc.d/rc3: line 7: /bin/checkomci: not found`); OMCI
+  reaches O5.1 without it.
 
 ## SoC and boot
 
@@ -40,8 +73,10 @@ Same partitions and U-Boot environment as the A1, but smaller rootfs volumes:
   (0x4600000, the A1 size) with the stock `ubirsvol` before writing, when
   enough erase blocks are free. A first install from stock V2.0.2 without
   this failed with status 3 (rootfs too big), nothing written.
-* Test unit: `sw_version0=sw_version1=DPN-FX3060V_V2.0.2` (both banks
-  older than the B1 minimum V2.0.6).
+* Test unit before the bring-up: `sw_version0=sw_version1=DPN-FX3060V_V2.0.2`
+  (both banks older than the B1 minimum V2.0.6); bank 1 was then flashed with
+  stock V2.0.6.
+* `ubi_r0` of the test unit is now 73519104 bytes (grown by the installer).
 
 ## Ethernet
 

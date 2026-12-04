@@ -37,8 +37,8 @@ passwords do not apply to LuCI or SSH.
   `passwd -d root` (back to no password) or `passwd` (new password).
 * Or OpenWrt failsafe: press `f` + Enter when preinit prompts, then
   `firstboot -y && reboot` (resets all OpenWrt settings, keeps the stock MIB).
-* Or flash a `-factory.bin` from the stock GUI: a factory install resets the
-  OpenWrt overlay.
+* Or flash a `-factory.bin` from the stock GUI (A1) or the stock shell (B1):
+  a factory install resets the OpenWrt overlay.
 
 ## NijikaWrt does not boot (or no console)
 

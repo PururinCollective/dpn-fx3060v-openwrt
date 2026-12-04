@@ -260,7 +260,9 @@ firmware, at least this version (`DEVICE_STOCK_MIN` in
   ...` or `[FAIL] ...` (exit code 1). Without access to the device, ask the
   user for the output of `nijika boot`.
 * The update path that keeps the stock bank: boot the stock bank, then flash
-  the NijikaWrt `-factory.bin` from the stock web GUI.
+  the NijikaWrt `-factory.bin` from the stock web GUI (A1) or with `fwu.sh`
+  from the stock shell on the serial console (B1: the web GUI of stock V2.0.6
+  and later accepts only images signed by D-Link; README, "B1 first install").
 * The build stops on stock firmware older than `DEVICE_STOCK_MIN`
   (`scripts/extract-stock.sh`).
 
