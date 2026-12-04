@@ -19,6 +19,18 @@ bank 0 NijikaWrt r50 (committed), bank 1 stock `DPN-FX3060V_V2.0.6`.
   upgrading`, GUI `Update firmware failed!(Invalid file)`. Stock V2.0.2 has
   no such check (its web GUI ran `fwu.sh`), but a V2.0.2 stock bank is below
   the B1 minimum V2.0.6.
+* The check is in the web server `bin/boa`, function `rtk_fwu_verify_fw`
+  (observed): it reads `/etc/fwu_cert.pem` (a D-Link certificate), computes
+  SHA-256 over the image, and calls `EVP_DigestVerifyFinal` on the 256-byte
+  trailer. It returns 0 on a valid signature, and the upload handler refuses
+  the image when it returns non-zero. The MeshController image name skips the
+  check (`strstr`). `tools/patch-stock-sig.sh` rewrites the function entry to
+  `mov w0, #0; ret` (aarch64) on the builder's offline stock image, so the
+  patched firmware accepts any uploaded image through the web GUI. The patched
+  image carries no valid signature of its own: install it from a stock
+  firmware that does not verify the signature (V2.0.2 and earlier), or over
+  SSH (`tools/ssh-flash.py`), which runs `fwu.sh` from the stock shell and
+  does not reach the web server check.
 * First install: `fwu.sh` from the stock shell (README, "B1 first install
   from the stock shell"). Stock console: login, then the D-Link CLI `>`, `sh`
   for the shell; the console logs out after an idle time.

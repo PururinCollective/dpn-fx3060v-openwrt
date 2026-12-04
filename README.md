@@ -432,6 +432,60 @@ that serves the B1 `-factory.bin`.
 Later updates use `-sysupgrade.bin` from NijikaWrt (sysupgrade, LuCI,
 `nijika upgrade`), which never go through the stock web GUI.
 
+### Patched V2.0.6: unlock the stock web GUI
+
+The signature check of stock V2.0.6 is in the web server `boa`: the function
+that reads `/etc/fwu_cert.pem` and runs `EVP_DigestVerifyFinal` returns 0 on a
+valid signature, and the upload handler refuses the image when it returns
+non-zero. [`tools/patch-stock-sig.sh`](tools/patch-stock-sig.sh) rewrites the
+first instructions of that function to return 0 on the builder's own offline
+copy of the stock firmware, so the patched V2.0.6 accepts any uploaded image
+through the web GUI. From the patched V2.0.6, the first install of NijikaWrt
+then runs from the stock GUI as on the A1, with no serial console. The other
+bank keeps the signed stock V2.0.6 (the B1 minimum, AGENTS.md section 10).
+
+D-Link's firmware is not redistributable and is never committed. The tool
+reads the stock `.bin` and writes the patched image outside the tree:
+
+```bash
+tools/patch-stock-sig.sh DPN-FX3060V_V2.0.6_<date>.bin DPN-FX3060V_V2.0.6_unlocked.bin
+```
+
+The patched image carries no valid D-Link signature of its own, so it installs
+one of two ways:
+
+* **From stock V2.0.2 or earlier**, which does not verify the signature: the
+  stock web GUI accepts it (*Management -> Upgrade Firmware*). A V2.0.2 stock
+  bank is below the B1 minimum, so the patched V2.0.6 raises the stock bank to
+  the minimum at the same time.
+* **From stock V2.0.6**, whose web GUI rejects it: over SSH with
+  [`tools/ssh-flash.py`](tools/ssh-flash.py), which runs the same `fwu.sh`
+  from the stock shell and does not reach the web server check.
+
+```bash
+python3 tools/ssh-flash.py --image DPN-FX3060V_V2.0.6_unlocked.bin
+```
+
+The updater logs in as the stock account `tmadmin` with the default password
+`Adm@XXXX`, where `XXXX` is the last four hexadecimal digits of the router's
+MAC address in upper case, read from the local ARP table (`arp -a`). For a
+router at `40:86:cb:76:7e:45` the password is `Adm@7E45`. When the `tmadmin`
+login fails, the stock password has been changed: the updater reports this and
+asks for the password. The default address is `192.168.0.1`; `--host`,
+`--user`, `--password` and `--bank` override it. The image always goes to the
+inactive bank. The same tool installs the NijikaWrt `-factory.bin` directly
+over SSH.
+
+Secure Shell (SSH) must be enabled first: stock GUI *Advance -> Remote Access
+-> Secure Shell(SSH)*, tick the LAN box and *Apply Changes* (the V2.0.6
+default has SSH on for the LAN). `tools/ssh-flash.py` needs `paramiko`
+(`pip install paramiko`); the router needs `curl`, which the stock firmware
+has.
+
+Both tools are experimental and not yet verified on a B1 unit (AGENTS.md
+section 11): the firmware is rebuilt and checked on the builder, but the
+install and the SSH path want a serial-console log of a real unit.
+
 ## How it works
 
 ```
