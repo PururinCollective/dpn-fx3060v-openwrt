@@ -476,11 +476,16 @@ asks for the password. The default address is `192.168.0.1`; `--host`,
 inactive bank. The same tool installs the NijikaWrt `-factory.bin` directly
 over SSH.
 
-Secure Shell (SSH) must be enabled first: stock GUI *Advance -> Remote Access
--> Secure Shell(SSH)*, tick the LAN box and *Apply Changes* (the V2.0.6
-default has SSH on for the LAN). `tools/ssh-flash.py` needs `paramiko`
-(`pip install paramiko`); the router needs `curl`, which the stock firmware
-has.
+Secure Shell (SSH) must be enabled on the router. When it does not answer, the
+updater enables it through the stock web GUI by itself: it logs in with the
+same user name and password, posts the Remote Access form with the *Secure
+Shell(SSH)* LAN box ticked for IPv4 and IPv6, and retries the SSH login.
+`--ssh-wan` also opens SSH on the WAN (LAN only by default); `--no-web-enable`
+skips the web GUI step, for a unit where SSH is enabled by hand (stock GUI
+*Advance -> Remote Access -> Secure Shell(SSH)*, tick the LAN box for IPv4 and
+IPv6, *Apply Changes*). `tools/ssh-flash.py` needs `paramiko`
+(`pip install paramiko`); the web GUI step uses the Python standard library
+only, and the router needs `curl`, which the stock firmware has.
 
 Both tools are experimental and not yet verified on a B1 unit (AGENTS.md
 section 11): the firmware is rebuilt and checked on the builder, but the
