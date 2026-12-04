@@ -17,9 +17,11 @@ overwritten.
 Secure Shell (SSH) must be enabled on the router. On the stock GUI:
 Advance -> Remote Access -> Secure Shell(SSH), tick the LAN box for IPv4 and
 IPv6 and Apply Changes. When SSH does not answer, this tool enables it through
-the stock web GUI by itself (the web GUI and SSH share the user name and
-password): it posts the Remote Access form with the SSH LAN boxes ticked, then
-retries the SSH login. Pass --no-web-enable to skip that step.
+the stock web GUI by itself: it logs in to the web GUI, posts the Remote
+Access form with the SSH LAN boxes ticked for IPv4 and IPv6, then retries the
+SSH login. The web GUI account can differ from the SSH account: pass
+--web-user and --web-password when it does (they default to --user and the SSH
+password). Pass --no-web-enable to skip the web GUI step.
 
 Auto login: the default account is "tmadmin" with the password "Adm@XXXX",
 where XXXX is the last four hexadecimal digits of the router's MAC address in
@@ -45,6 +47,7 @@ Usage:
 """
 
 import argparse
+import base64
 import getpass
 import hashlib
 import http.cookiejar
@@ -343,6 +346,26 @@ def boa_postsecurity_csum(prefix):
     return (~csum) & 0xffff
 
 
+def boa_form_body(fields):
+    """Build a boa POST body from (name, value) pairs with postSecurityFlag.
+
+    fields are the successful controls in order; the checksum is computed
+    over the body up to the postSecurityFlag field, as boa recomputes it.
+    """
+    prefix = "".join("%s=%s&" % (js_urlencode(n), js_urlencode(v))
+                     for n, v in fields)
+    return prefix + "postSecurityFlag=" + str(boa_postsecurity_csum(prefix))
+
+
+# The stock login page posts the password as encodePassword = base64(password)
+# and disables the plain password field, so only the base64 value is sent
+# (observed in admin/login.asp: encode64() + disableTextField(); the server
+# base64-decodes it, BOA_AUTH_WEB_PASSWORD_ENCRYPT). encode64 is standard
+# base64 with "=" padding.
+def web_encode_password(password):
+    return base64.b64encode(password.encode("utf-8")).decode("ascii")
+
+
 class _FormCollector(HTMLParser):
     """Collect the controls of every <form> on a boa page, in document order."""
 
@@ -436,87 +459,147 @@ def build_sac_post(form, enable_names):
             continue
         else:                   # text, hidden, password, number, ...
             fields.append((name, c["value"]))
-    prefix = "".join("%s=%s&" % (js_urlencode(n), js_urlencode(v))
-                     for n, v in fields)
-    csum = boa_postsecurity_csum(prefix)
-    return prefix + "postSecurityFlag=" + str(csum)
+    return boa_form_body(fields)
 
 
-def _web_opener(user, password, bases):
-    pwmgr = urllib.request.HTTPPasswordMgrWithDefaultRealm()
-    for base in bases:
-        pwmgr.add_password(None, base + "/", user, password)
+_WEB_HEADERS = {"User-Agent": "nijika-ssh-flash"}
+LOGIN_PAGE = "/admin/login.asp"
+LOGIN_FORM = "/boaform/admin/formLogin"
+
+
+def _web_opener():
     ctx = ssl.create_default_context()
     ctx.check_hostname = False
     ctx.verify_mode = ssl.CERT_NONE
     return urllib.request.build_opener(
         urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
-        urllib.request.HTTPBasicAuthHandler(pwmgr),
-        urllib.request.HTTPDigestAuthHandler(pwmgr),
         urllib.request.HTTPSHandler(context=ctx))
+
+
+def _looks_like_login(html):
+    low = html.lower()
+    return ("formlogin" in low or 'name="cmlogin"' in low
+            or "user name" in low)
+
+
+def _web_get(opener, url, timeout):
+    """GET url. Return (status, text) or (None, None) on a transport error."""
+    try:
+        resp = opener.open(urllib.request.Request(url, headers=_WEB_HEADERS),
+                           timeout=timeout)
+        return resp.getcode(), resp.read().decode("latin1", "replace")
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, e.read().decode("latin1", "replace")
+        except Exception:
+            return e.code, ""
+    except Exception:
+        return None, None
+
+
+def _web_post(opener, url, body, referer, timeout):
+    req = urllib.request.Request(
+        url, data=body.encode("latin1"), headers=dict(
+            _WEB_HEADERS, **{"Content-Type": "application/x-www-form-urlencoded",
+                             "Referer": referer}))
+    try:
+        resp = opener.open(req, timeout=timeout)
+        return resp.getcode(), resp.read().decode("latin1", "replace")
+    except urllib.error.HTTPError as e:
+        try:
+            return e.code, e.read().decode("latin1", "replace")
+        except Exception:
+            return e.code, ""
+    except Exception as e:
+        return None, str(e)
+
+
+def _web_login(opener, base, user, password, timeout):
+    """Log in to the stock web GUI. Return "ok", "auth", "locked" or error.
+
+    boa authenticates by client IP, not a cookie: after a good formLogin POST
+    the client IP may reach the GUI pages. The login page posts the password as
+    encodePassword = base64(password) and omits the plain password field. After
+    three bad attempts boa locks logins for about one minute.
+    """
+    # Fetch the login page first (boa expects the referer / sets up state).
+    _web_get(opener, base + LOGIN_PAGE, timeout)
+    fields = [
+        ("username", user),
+        ("save", "Login"),
+        ("submit-url", LOGIN_PAGE),
+        ("encodePassword", web_encode_password(password)),
+    ]
+    status, body = _web_post(opener, base + LOGIN_FORM,
+                             boa_form_body(fields), base + LOGIN_PAGE, timeout)
+    if status is None:
+        return "error: login request failed: %s" % body
+    low = (body or "").lower()
+    if "logined error three times" in low or "relogin" in low:
+        return "locked"
+    # boa allows one session per account: if this client IP is already logged
+    # in, it refuses a second login but the IP can still reach the pages.
+    if "you have logined" in low or "please logout" in low:
+        return "already"
+    if "bad password" in low or "invalid user" in low or "error:" in low:
+        return "auth"
+    return "ok"
 
 
 def web_enable_ssh(host, user, password, want_wan=False, timeout=20):
     """Enable SSH on the stock web GUI Remote Access page.
 
-    Returns "ok", "auth" (the GUI rejected the credentials), "nopage" (no
-    Remote Access form found) or "error: <detail>".
+    Logs in (same credentials as the web GUI, which may differ from SSH),
+    opens the Remote Access page, ticks the SSH LAN boxes for IPv4 and IPv6,
+    and posts the form. Returns "ok", "auth" (the GUI rejected the
+    credentials), "locked" (too many bad logins), "nopage" (no Remote Access
+    form found) or "error: <detail>".
     """
-    bases = ["http://%s" % host, "https://%s" % host]
-    opener = _web_opener(user, password, bases)
-    hdrs = {"User-Agent": "nijika-ssh-flash"}
+    last = "nopage"
+    for base in ["http://%s" % host, "https://%s" % host]:
+        opener = _web_opener()
+        login = _web_login(opener, base, user, password, timeout)
+        if login in ("auth", "locked"):
+            return login
+        # "ok" (logged in) or "already" (this IP was already logged in): the
+        # client IP is authenticated either way. Anything else is an error.
+        if login not in ("ok", "already"):
+            last = login
+            continue
 
-    page_url = form = None
-    for base in bases:
+        page_url = form = None
         for pg in RMTACC_PAGES:
-            url = base + pg
-            try:
-                resp = opener.open(urllib.request.Request(url, headers=hdrs),
-                                   timeout=timeout)
-                data = resp.read().decode("latin1", "replace")
-            except urllib.error.HTTPError as e:
-                if e.code in (401, 403):
-                    return "auth"
-                continue
-            except Exception:
+            status, data = _web_get(opener, base + pg, timeout)
+            if not data or _looks_like_login(data):
                 continue
             collector = _FormCollector()
             collector.feed(data)
             form = _pick_sac_form(collector.forms)
             if form:
-                page_url = url
+                page_url = base + pg
                 break
-        if form:
-            break
-    if not form:
-        return "nopage"
+        if not form:
+            last = "nopage"
+            continue
 
-    ssh_boxes = [c["name"] for c in form["controls"]
-                 if c["kind"] == "input" and c["type"] == "checkbox"
-                 and c.get("name") and "ssh" in c["name"].lower()]
-    enable = {n for n in ssh_boxes if n.lower().startswith("l")}  # LAN v4+v6
-    if want_wan:
-        enable |= {n for n in ssh_boxes if n.lower().startswith("w")}
-    if not enable:
-        return "error: no SSH checkbox on %s" % page_url
-    info("web GUI: ticking %s on %s"
-         % (", ".join(sorted(enable)), page_url))
+        ssh_boxes = [c["name"] for c in form["controls"]
+                     if c["kind"] == "input" and c["type"] == "checkbox"
+                     and c.get("name") and "ssh" in c["name"].lower()]
+        enable = {n for n in ssh_boxes if n.lower().startswith("l")}  # v4+v6
+        if want_wan:
+            enable |= {n for n in ssh_boxes if n.lower().startswith("w")}
+        if not enable:
+            return "error: no SSH checkbox on %s" % page_url
+        info("web GUI: ticking %s on %s"
+             % (", ".join(sorted(enable)), page_url))
 
-    action = urllib.parse.urljoin(page_url, form["action"])
-    body = build_sac_post(form, enable).encode("latin1")
-    req = urllib.request.Request(
-        action, data=body, headers={
-            "Content-Type": "application/x-www-form-urlencoded",
-            "Referer": page_url, "User-Agent": "nijika-ssh-flash"})
-    try:
-        opener.open(req, timeout=timeout).read()
-    except urllib.error.HTTPError as e:
-        if e.code in (401, 403):
-            return "auth"
-        return "error: HTTP %d from %s" % (e.code, action)
-    except Exception as e:
-        return "error: %s" % e
-    return "ok"
+        action = urllib.parse.urljoin(page_url, form["action"])
+        status, _ = _web_post(opener, action, build_sac_post(form, enable),
+                              page_url, timeout)
+        if status is None:
+            return "error: formSAC request failed"
+        return "ok"
+    return last
 
 
 def main():
@@ -539,6 +622,11 @@ def main():
     ap.add_argument("--ssh-wan", action="store_true",
                     help="when enabling SSH through the web GUI, also open it "
                          "on the WAN (LAN only by default)")
+    ap.add_argument("--web-user", default=None,
+                    help="web GUI login user (default: --user); the web GUI "
+                         "account can differ from the SSH account")
+    ap.add_argument("--web-password", default=None,
+                    help="web GUI login password (default: the SSH password)")
     ap.add_argument("--yes", action="store_true",
                     help="do not ask before writing the firmware")
     args = ap.parse_args()
@@ -569,6 +657,12 @@ def main():
     else:
         password = default_password(args.host)
         asked = False
+
+    # Web GUI credentials for the SSH-enable step. The web GUI account can
+    # differ from the SSH account, so they are tracked separately; they
+    # default to the SSH user and password.
+    web_user = args.web_user or args.user
+    web_password = args.web_password if args.web_password is not None else password
 
     # Connection-level failures (SSH is off / unreachable) trigger the web GUI
     # enable. A protocol/handshake failure means SSH is answering but could not
@@ -606,16 +700,19 @@ def main():
                     "  tick the LAN box for IPv4 and IPv6, Apply Changes; "
                     "then run this tool again." % (args.host, args.port, e))
             info("SSH did not answer on %s:%d; enabling it through the stock "
-                 "web GUI." % (args.host, args.port))
-            result = web_enable_ssh(args.host, args.user, password,
+                 "web GUI as %s." % (args.host, args.port, web_user))
+            result = web_enable_ssh(args.host, web_user, web_password,
                                     want_wan=args.ssh_wan)
+            if result == "locked":
+                die("the web GUI login is locked after three bad attempts.\n"
+                    "  Wait one minute, then run this tool again (pass the "
+                    "correct\n  --web-user / --web-password if the web GUI "
+                    "account differs from SSH).")
             if result == "auth":
-                if not asked:
-                    info("the web GUI rejected \"%s\": the stock password has "
-                         "been changed." % args.user)
-                password = getpass.getpass(
-                    "password for %s@%s: " % (args.user, args.host))
-                asked = True
+                info("the web GUI rejected \"%s\" (wrong password, or the web "
+                     "GUI account differs from SSH)." % web_user)
+                web_password = getpass.getpass(
+                    "web GUI password for %s@%s: " % (web_user, args.host))
                 continue    # retry the web GUI with the new password
             if result != "ok":
                 die("could not enable SSH through the web GUI (%s).\n"

@@ -41,6 +41,16 @@ bank 0 NijikaWrt r50 (committed), bank 1 stock `DPN-FX3060V_V2.0.6`.
   checksum boa checks) and retries SSH. The boa form handler has no
   "passwords not factory default" guard (that check is in the page script
   only), so the enable works on a default-password unit.
+* Web GUI login (`/admin/login.asp` posting `/boaform/admin/formLogin`): boa
+  authenticates by client IP, not a cookie; after a good login the client IP
+  reaches the GUI pages. The login page posts `encodePassword =
+  base64(password)` (standard base64) and disables the plain `password` field,
+  so only the base64 value is sent; the server base64-decodes it
+  (`BOA_AUTH_WEB_PASSWORD_ENCRYPT`) and compares the plaintext. `username` and
+  `save=Login` and the `postSecurityFlag` checksum go with it. Three bad logins
+  lock the login for about one minute. The web GUI uses the same account as SSH
+  (`tmadmin` / `Adm@<last4 MAC>`, verified on the test unit); `ssh-flash.py`
+  still takes `--web-user` / `--web-password` in case they are changed.
 * SSH install verified (2026-12-05): `tools/ssh-flash.py` logged in as
   `tmadmin` / `Adm@7E45`, copied the patched V2.0.6 over HTTP, ran the stock
   `fwu.sh` for the inactive bank 0, set `sw_tryactive 0` / `sw_updater ssh`

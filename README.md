@@ -480,6 +480,8 @@ Secure Shell (SSH) must be enabled on the router. When it does not answer, the
 updater enables it through the stock web GUI by itself: it logs in with the
 same user name and password, posts the Remote Access form with the *Secure
 Shell(SSH)* LAN box ticked for IPv4 and IPv6, and retries the SSH login.
+The web GUI account can differ from the SSH account: pass `--web-user` and
+`--web-password` when it does (they default to `--user` and the SSH password).
 `--ssh-wan` also opens SSH on the WAN (LAN only by default); `--no-web-enable`
 skips the web GUI step, for a unit where SSH is enabled by hand (stock GUI
 *Advance -> Remote Access -> Secure Shell(SSH)*, tick the LAN box for IPv4 and
