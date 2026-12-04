@@ -7,3 +7,4 @@ stock/*
 # stock D-Link firmware dropped next to fwu.sh: vendor files, never committed
 /firmware/*.bin
 *.pyc
+*.bin

@@ -41,6 +41,18 @@ bank 0 NijikaWrt r50 (committed), bank 1 stock `DPN-FX3060V_V2.0.6`.
   checksum boa checks) and retries SSH. The boa form handler has no
   "passwords not factory default" guard (that check is in the page script
   only), so the enable works on a default-password unit.
+* SSH install verified (2026-12-05): `tools/ssh-flash.py` logged in as
+  `tmadmin` / `Adm@7E45`, copied the patched V2.0.6 over HTTP, ran the stock
+  `fwu.sh` for the inactive bank 0, set `sw_tryactive 0` / `sw_updater ssh`
+  and rebooted; the unit booted bank 0 (`root=31:8`) and `fw_loaded.sh`
+  committed it (`sw_active`/`sw_commit` both 0, `sw_tryactive` back to 2,
+  `sw_updater` cleared). SSH survived the reflash because the MIB
+  configuration is in the shared `ubi_Config` volume, not per bank.
+* Stock SSH facts the tool handles: the stock dropbear presents an ssh-rsa
+  (SHA-1) host key with SHA-1 key exchange and CBC ciphers, so paramiko 3.x
+  is required (paramiko 4 and later removed ssh-rsa and cannot connect). The
+  stock `fwu.sh` reads `md5.txt` from its working directory, so it is
+  extracted next to `fwu.sh` before the installer runs.
 * First install: `fwu.sh` from the stock shell (README, "B1 first install
   from the stock shell"). Stock console: login, then the D-Link CLI `>`, `sh`
   for the shell; the console logs out after an idle time.

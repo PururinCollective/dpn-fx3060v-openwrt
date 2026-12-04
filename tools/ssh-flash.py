@@ -33,10 +33,11 @@ the last four digits are 7E45, so the password is "Adm@7E45". When the
 "tmadmin" login fails, the stock password has been changed: the tool reports
 this and asks for the password.
 
-Requirements: python3 and paramiko (pip install paramiko); the web GUI step
-uses the Python standard library only. The router needs "curl", which the
-stock firmware has; the tool serves the image over HTTP on the LAN for the
-router to fetch.
+Requirements: python3 and paramiko 3.x (pip install 'paramiko<4'). paramiko 4
+and later removed the ssh-rsa host key the stock dropbear presents, so they
+cannot connect to it. The web GUI step uses the Python standard library only.
+The router needs "curl", which the stock firmware has; the tool serves the
+image over HTTP on the LAN for the router to fetch.
 
 Usage:
     tools/ssh-flash.py --image DPN-FX3060V_V2.0.6_unlocked.bin
@@ -127,9 +128,11 @@ def default_password(host):
 class StockShell:
     """Drive the stock D-Link CLI: enter the shell and run commands."""
 
-    def __init__(self, client, timeout=30):
+    def __init__(self, transport, timeout=30):
         self.timeout = timeout
-        self.chan = client.invoke_shell(width=200, height=50)
+        self.chan = transport.open_session()
+        self.chan.get_pty(width=200, height=50)
+        self.chan.invoke_shell()
         self.chan.settimeout(1.0)
         self.buf = ""
         time.sleep(1.0)
@@ -234,13 +237,50 @@ def md5_file(path):
 
 
 def connect(host, port, user, password):
+    """Open and authenticate an SSH transport to the stock dropbear.
+
+    The stock dropbear offers only legacy algorithms (an ssh-rsa/SHA-1 host
+    key, SHA-1 key exchange, CBC ciphers). Modern paramiko disables those by
+    default and the negotiation fails with "no acceptable host key", so the
+    legacy algorithms are added back to paramiko's sets here.
+    """
     import paramiko
-    client = paramiko.SSHClient()
-    client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-    client.connect(host, port=port, username=user, password=password,
-                   look_for_keys=False, allow_agent=False, timeout=15,
-                   banner_timeout=30, auth_timeout=30)
-    return client
+    sock = socket.create_connection((host, port), timeout=15)
+    transport = paramiko.Transport(sock)
+    opts = transport.get_security_options()
+
+    def add(attr, extra):
+        current = list(getattr(opts, attr))
+        for algo in extra:
+            if algo in current:
+                continue
+            trial = current + [algo]
+            try:
+                setattr(opts, attr, tuple(trial))
+                current = trial
+            except ValueError:
+                pass            # this paramiko build does not know it
+
+    add("key_types", ("rsa-sha2-512", "rsa-sha2-256", "ssh-rsa", "ssh-dss"))
+    add("kex", ("diffie-hellman-group14-sha1", "diffie-hellman-group1-sha1",
+                "diffie-hellman-group-exchange-sha1"))
+    add("ciphers", ("aes128-ctr", "aes256-ctr", "aes128-cbc", "aes256-cbc",
+                    "3des-cbc"))
+    add("digests", ("hmac-sha2-256", "hmac-sha1"))
+
+    try:
+        transport.start_client(timeout=30)
+        transport.auth_password(user, password)
+    except paramiko.AuthenticationException:
+        transport.close()
+        raise
+    except Exception:
+        transport.close()
+        raise
+    if not transport.is_authenticated():
+        transport.close()
+        raise paramiko.AuthenticationException("password authentication failed")
+    return transport
 
 
 # --- enable SSH through the stock web GUI (boa) ------------------------------
@@ -506,9 +546,16 @@ def main():
     if not os.path.isfile(args.image):
         die("image not found: %s" % args.image)
     try:
-        import paramiko  # noqa: F401
+        import paramiko
     except ImportError:
-        die("paramiko is required: pip install paramiko")
+        die("paramiko is required: pip install 'paramiko<4'")
+    # The stock dropbear presents an ssh-rsa (SHA-1) host key. paramiko 4 and
+    # later removed ssh-rsa, so they cannot negotiate with it at all ("no
+    # acceptable host key"). paramiko 3.x still supports it.
+    if "ssh-rsa" not in getattr(paramiko.Transport, "_key_info", {}):
+        die("this paramiko (%s) dropped the ssh-rsa host key the stock\n"
+            "  firmware uses. Install paramiko 3.x: pip install 'paramiko<4'"
+            % getattr(paramiko, "__version__", "unknown"))
 
     local_md5 = md5_file(args.image)
     info("image: %s (%d bytes, md5 %s)"
@@ -523,9 +570,11 @@ def main():
         password = default_password(args.host)
         asked = False
 
+    # Connection-level failures (SSH is off / unreachable) trigger the web GUI
+    # enable. A protocol/handshake failure means SSH is answering but could not
+    # be negotiated: the web GUI would not help, so it is reported instead.
     conn_errors = (paramiko.ssh_exception.NoValidConnectionsError,
-                   paramiko.SSHException, socket.timeout, TimeoutError,
-                   ConnectionError, OSError)
+                   socket.timeout, TimeoutError, ConnectionError, OSError)
     client = None
     web_enabled = False     # SSH was turned on through the web GUI
     retries_left = 0        # reconnect attempts left after enabling SSH
@@ -578,6 +627,11 @@ def main():
             retries_left = 4
             info("SSH enabled through the web GUI; waiting for the service.")
             time.sleep(4)
+        except paramiko.SSHException as e:
+            die("SSH is answering on %s:%d but the handshake failed: %s\n"
+                "  The stock dropbear uses legacy algorithms, which this tool "
+                "already enables;\n  this is most likely a paramiko version "
+                "mismatch." % (args.host, args.port, e))
     info("logged in")
 
     # --- enter the stock shell ----------------------------------------------
@@ -635,10 +689,16 @@ def main():
     info("image copied and verified on the router (md5 %s)" % remote_md5)
 
     # --- run the stock installer --------------------------------------------
+    # The stock fwu.sh checks each image against md5.txt, which it reads from
+    # its working directory with "grep ... md5.txt"; it extracts the large
+    # members (dtb, kimage, rootfs) itself from the image path. Extract fwu.sh
+    # and md5.txt into the working directory first. md5.txt is optional: an
+    # image that does not ship one (the NijikaWrt factory image) still runs.
     info("running fwu.sh for bank %d" % bank)
     out, rc = shell.run(
-        "cd /tmp && tar xf %s fwu.sh && sh fwu.sh %d %s"
-        % (REMOTE_IMAGE, bank, REMOTE_IMAGE), timeout=600)
+        "cd /tmp && tar xf %s fwu.sh && { tar xf %s md5.txt 2>/dev/null || "
+        "true; } && sh fwu.sh %d %s"
+        % (REMOTE_IMAGE, REMOTE_IMAGE, bank, REMOTE_IMAGE), timeout=600)
     print(out)
     if rc != 0 or "Successfully updated image %d" % bank not in out:
         die("the installer did not finish (rc=%d). Nothing was committed.\n"

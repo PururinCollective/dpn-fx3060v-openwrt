@@ -483,13 +483,17 @@ Shell(SSH)* LAN box ticked for IPv4 and IPv6, and retries the SSH login.
 `--ssh-wan` also opens SSH on the WAN (LAN only by default); `--no-web-enable`
 skips the web GUI step, for a unit where SSH is enabled by hand (stock GUI
 *Advance -> Remote Access -> Secure Shell(SSH)*, tick the LAN box for IPv4 and
-IPv6, *Apply Changes*). `tools/ssh-flash.py` needs `paramiko`
-(`pip install paramiko`); the web GUI step uses the Python standard library
-only, and the router needs `curl`, which the stock firmware has.
+IPv6, *Apply Changes*). `tools/ssh-flash.py` needs `paramiko` 3.x
+(`pip install 'paramiko<4'`): paramiko 4 and later dropped the ssh-rsa host
+key the stock dropbear presents and cannot connect to it. The web GUI step
+uses the Python standard library only, and the router needs `curl`, which the
+stock firmware has.
 
-Both tools are experimental and not yet verified on a B1 unit (AGENTS.md
-section 11): the firmware is rebuilt and checked on the builder, but the
-install and the SSH path want a serial-console log of a real unit.
+The SSH install over `tools/ssh-flash.py` is verified on a B1 unit: the
+patched V2.0.6 was written to the inactive bank and committed on a good boot
+(2026-12-05). The web GUI SSH-enable step and the install from the patched
+web GUI are not yet verified on hardware (AGENTS.md section 11). The tools
+remain experimental.
 
 ## How it works
 
