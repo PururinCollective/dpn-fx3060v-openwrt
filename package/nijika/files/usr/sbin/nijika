@@ -597,25 +597,53 @@ nijika_reset() {
 
 # -------------------------------------------------------------- misc ----
 
-# DNS over HTTPS (nijika-doh + the stock dnsmasq wrapper)
+# Secure DNS: dnsproxy (nijika-doh) + the stock dnsmasq wrapper
 nijika_doh() {
+	local u ups
 	case "$1" in
 		on|off)
 			uci set nijika.doh.enabled="$([ "$1" = on ] && echo 1 || echo 0)"
-			uci commit nijika
-			/etc/init.d/nijika-doh reload
 			;;
 		url)
-			[ -n "$2" ] || { echo "usage: nijika doh url https://<host>/dns-query"; return 1; }
-			uci set nijika.doh.resolver_url="$2"
-			uci commit nijika
-			/etc/init.d/nijika-doh reload
+			# one upstream in place of the list
+			[ -n "$2" ] || { echo "usage: nijika doh url <upstream>"; return 1; }
+			uci -q delete nijika.doh.upstream
+			uci -q delete nijika.doh.resolver_url
+			uci add_list nijika.doh.upstream="$2"
+			;;
+		add)
+			[ -n "$2" ] || { echo "usage: nijika doh add <upstream>"; return 1; }
+			ups=$(uci -q get nijika.doh.upstream)
+			if [ -z "$ups" ] && u=$(uci -q get nijika.doh.resolver_url); then
+				uci add_list nijika.doh.upstream="$u"
+				uci -q delete nijika.doh.resolver_url
+			fi
+			uci -q del_list nijika.doh.upstream="$2"
+			uci add_list nijika.doh.upstream="$2"
+			;;
+		del)
+			[ -n "$2" ] || { echo "usage: nijika doh del <upstream>"; return 1; }
+			uci -q del_list nijika.doh.upstream="$2"
+			;;
+		mode)
+			case "$2" in
+				parallel|load_balance|fastest_addr) uci set nijika.doh.upstream_mode="$2" ;;
+				*) echo "usage: nijika doh mode parallel|load_balance|fastest_addr"; return 1 ;;
+			esac
 			;;
 		''|status) ;;
-		*) echo "usage: nijika doh [on|off|url <resolver-url>]"; return 1 ;;
+		*) echo "usage: nijika doh [on|off|url <upstream>|add <upstream>|del <upstream>|mode <mode>]"; return 1 ;;
 	esac
-	echo "DNS over HTTPS : $([ "$(uci -q get nijika.doh.enabled)" = 0 ] && echo off || echo on)"
-	echo "resolver       : $(uci -q get nijika.doh.resolver_url)"
+	case "$1" in
+		''|status) ;;
+		*) uci commit nijika; /etc/init.d/nijika-doh reload ;;
+	esac
+	ups=$(uci -q get nijika.doh.upstream || uci -q get nijika.doh.resolver_url)
+	echo "Secure DNS     : $([ "$(uci -q get nijika.doh.enabled)" = 0 ] && echo off || echo on)"
+	for u in $ups; do
+		echo "upstream       : $u"
+	done
+	echo "upstream mode  : $(uci -q get nijika.doh.upstream_mode || echo parallel)"
 	echo "dnsproxy       : $(pidof dnsproxy >/dev/null && echo 'running, port 53' || echo stopped)"
 	echo "stock dnsmasq  : $(grep -q '^# nijika-doh' /rtk/var/dnsmasq.conf 2>/dev/null && echo "127.0.0.1:$(uci -q get nijika.doh.stock_port || echo 5054), ISP domains only" || echo 'port 53, ISP DNS')"
 	if [ -s /rtk/var/nijika/dns-split ]; then
@@ -723,8 +751,13 @@ System
                                   (NijikaWrt sysupgrade/factory or stock D-Link;
                                   refuses to replace stock without --replace-stock)
   mib get|set|def|all|chain ...   Stock configuration database
-  doh [on|off|url <URL>]          DNS over HTTPS for the LAN (default
-                                  https://b.hitoha.moe/dns-query)
+  doh [on|off|url|add|del <upstream>|mode <mode>]
+                                  Secure DNS for the LAN: dnsproxy upstreams
+                                  (https://, tls://, quic://, h3://, sdns://,
+                                  plain DNS; default
+                                  https://b.hitoha.moe/dns-query), mode
+                                  parallel (default), load_balance or
+                                  fastest_addr
   announce [on|off|lldp on|off|mndp on|off|once]
                                   LLDP and MikroTik MNDP neighbor
                                   announcements out of the LAN ports

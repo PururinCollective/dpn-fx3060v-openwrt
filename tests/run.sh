@@ -6,7 +6,7 @@
 #   tests/run.sh                 every group
 #   tests/run.sh parsers fwu     some groups
 #
-# Groups: syntax json lint origin banks parsers wrapper ucimirror spi lanmgmt apply qos easymesh ddns wireguard announce kmod helpers stockshell bootenv fwu banner theme
+# Groups: syntax json lint origin banks parsers wrapper ucimirror spi lanmgmt apply qos easymesh wifi ddns wireguard announce kmod helpers stockshell bootenv fwu banner theme
 # Needs busybox (the router's shell and awk) and python3 (JSON checks).
 # `fwu` needs a factory image in bin/ (./build.sh). Fixtures in
 # tests/fixtures/ are real A1 captures (tools/probe.sh, tools/omci-capture.sh)
@@ -154,6 +154,42 @@ t_banks() {
 		grep -qx \"DEVICE_STOCK_MIN='V1.1.2'\" '$TOP/devices/dpn-fx3060v-a1/device.conf' &&
 		grep -q 'nijika_ver_ge \"\$sv\" \"\$DEVICE_STOCK_MIN\"' '$TOP/scripts/extract-stock.sh' &&
 		grep -q 'nijika_sync_check' '$TOP/build.sh' && grep -q 'UART' '$TOP/build.sh' && grep -q 'B1: V2.0.6' '$TOP/build.sh'"
+
+	# sysupgrade sizes (fw.sh fw_check_size): the inactive bank's volumes,
+	# a too small ubi_r grown when the free erase blocks allow it
+	local U="$D/ubi" fw="$TOP/package/nijika/files/usr/lib/nijika/fw.sh"
+	{
+		sed -n '/^ubi_vol_dev() {/,/^}/p' "$TOP/package/nijika/files/usr/lib/nijika/common.sh"
+		sed -n '/^fw_member_size() {/,/^}/p' "$fw"
+		sed -n '/^fw_check_size() {/,/^}/p' "$fw"
+	} | sed "s|/sys/class/ubi|$U|g" > "$D/sz.sh"
+	mkdir -p "$D/img/sysupgrade-b" "$U/ubi0"
+	head -c 2000 /dev/zero > "$D/img/sysupgrade-b/root"
+	head -c 100 /dev/zero > "$D/img/sysupgrade-b/kernel"
+	head -c 10 /dev/zero > "$D/img/sysupgrade-b/dtb"
+	(cd "$D/img" && "$BB" tar -cf "$D/sysupgrade.tar" sysupgrade-b)
+	echo 100 > "$U/ubi0/eraseblock_size"
+	n=0
+	for v in ubi_DTB0:100 ubi_k0:1000 ubi_r0:1000 ubi_DTB1:100 ubi_k1:1000 ubi_r1:1000; do
+		mkdir -p "$U/ubi0_$n"; echo "${v%%:*}" > "$U/ubi0_$n/name"; echo "${v#*:}" > "$U/ubi0_$n/data_bytes"
+		n=$((n + 1))
+	done
+	sz() { # running_bank free_LEBs rootfs_max -> output;rc;grow
+		echo "$2" > "$U/ubi0/avail_eraseblocks"
+		NIJIKA_ROOTFS_MAX="$3" "$BB" sh -c "running_bank() { echo $1; }; . '$D/sz.sh'
+			FW_DTB=sysupgrade-b/dtb FW_KERNEL=sysupgrade-b/kernel FW_ROOT=sysupgrade-b/root
+			fw_check_size '$D/sysupgrade.tar'; echo \"rc=\$?;grow=\$FW_GROW\"" | tr '\n' ';'
+	}
+	check "sysupgrade: rootfs too big for ubi_r1 (running bank 0), grown with free erase blocks" sh -c "
+		case \"$(sz 0 50 3000)\" in *'does not fit ubi_r1 (1000 bytes): ubi_r1 is grown to 3000 bytes (20 of 50 free'*'rc=0;grow=ubi_r1;') ;; *) exit 1 ;; esac"
+	check "sysupgrade: running bank 1 checks ubi_r0" sh -c "
+		case \"$(sz 1 50 3000)\" in *'ubi_r0 is grown'*'grow=ubi_r0;') ;; *) exit 1 ;; esac"
+	check "sysupgrade: not enough free erase blocks, or bigger than the profile size: refused" sh -c "
+		case \"$(sz 0 5 3000)\" in *'needs 20 free erase blocks, 5 available;rc=1;'*) ;; *) exit 1 ;; esac &&
+		case \"$(sz 0 50 1500)\" in *'does not fit ubi_r1 (1000 bytes);rc=1;'*) ;; *) exit 1 ;; esac"
+	check "sysupgrade: fw_flash grows the target volume before writing" sh -c "
+		sed -n '/^fw_flash() {/,/^}/p' '$fw' | grep -q 'ubirsvol\" /dev/ubi0 -N \"ubi_r\$target\" -s \"\$NIJIKA_ROOTFS_MAX\"' &&
+		grep -q 'tar -xOf \"\$img\" \"\$FW_ROOT\" 2>/dev/null | head -c 4' '$fw'"
 	if [ -f "$TOP/build/stage/etc/nijika_release" ]; then
 		local sdev smin
 		sdev=$(sed -n "s/^NIJIKA_DEVICE='\(.*\)'$/\1/p" "$TOP/build/stage/etc/nijika_release")
@@ -342,8 +378,9 @@ FN
 		"$TOP/package/nijika/files/usr/libexec/nijika/dnsproxy-run" > "$V/dnsproxy-run"
 	printf '%s\n' wpad.dlinkrouter.local ims.tm.com.my 'bad name;' > "$V/nijika/dns-split"
 	NIJIKA_DNS_SPLIT="$V/nijika/dns-split" "$BB" sh "$V/dnsproxy-run" --print > "$V/dnsproxy.cmd"
-	check "dnsproxy: port 53, the default resolver, bootstrap DNS" sh -c "
-		grep -q -- '--listen 0.0.0.0 --port 53 --upstream https://b.hitoha.moe/dns-query ' '$V/dnsproxy.cmd' &&
+	check "dnsproxy: port 53, the default resolver in parallel mode, cache, bootstrap DNS" sh -c "
+		grep -q -- '--listen 0.0.0.0 --port 53 --upstream https://b.hitoha.moe/dns-query --upstream-mode parallel ' '$V/dnsproxy.cmd' &&
+		grep -q -- '--cache --cache-size 1048576 --timeout 10s ' '$V/dnsproxy.cmd' &&
 		grep -q -- '--bootstrap 1.1.1.1 --bootstrap 8.8.8.8' '$V/dnsproxy.cmd'"
 	check "dnsproxy: ISP domains and private reverse lookups to the stock dnsmasq" sh -c "
 		grep -q -- '--upstream \[/ims.tm.com.my/wpad.dlinkrouter.local/\]127.0.0.1:5054' '$V/dnsproxy.cmd' &&
@@ -354,6 +391,18 @@ FN
 	check "dnsproxy: settings from nijika.doh, no domain upstream without ISP domains" sh -c "
 		grep -q -- '--upstream https://dns.example/q ' '$V/dnsproxy.cmd' &&
 		grep -q -- '--private-rdns-upstream 127.0.0.1:5099' '$V/dnsproxy.cmd' && ! grep -q '\[/' '$V/dnsproxy.cmd'"
+	CFG_doh_upstream="https://a.example/dns-query tls://1.1.1.1 --bad quic://dns.example" CFG_doh_upstream_mode=load_balance \
+	CFG_doh_fallback="tls://9.9.9.9" CFG_doh_cache=0 CFG_doh_http3=1 CFG_doh_timeout=5 CFG_doh_ipv6_disabled=1 \
+	CFG_doh_resolver_url=https://old.example/q NIJIKA_DNS_SPLIT="$V/nijika/dns-split" \
+		"$BB" sh "$V/dnsproxy-run" --print > "$V/dnsproxy.cmd"
+	check "dnsproxy: several upstreams, mode, fallback, no cache, HTTP/3, timeout, IPv6 off" sh -c "
+		grep -q -- '--upstream https://a.example/dns-query --upstream tls://1.1.1.1 --upstream quic://dns.example --upstream-mode load_balance --fallback tls://9.9.9.9 --http3 --timeout 5s --ipv6-disabled ' '$V/dnsproxy.cmd' &&
+		! grep -q -- '--cache' '$V/dnsproxy.cmd' && ! grep -q -- 'bad\|old.example' '$V/dnsproxy.cmd'"
+	CFG_doh_upstream="--bad" CFG_doh_upstream_mode=bogus CFG_doh_cache_optimistic=1 CFG_doh_cache_min_ttl=30 \
+	NIJIKA_DNS_SPLIT="$V/nijika/dns-split" "$BB" sh "$V/dnsproxy-run" --print > "$V/dnsproxy.cmd"
+	check "dnsproxy: no valid upstream falls back to the default, unknown mode to parallel" sh -c "
+		grep -q -- '--upstream https://b.hitoha.moe/dns-query --upstream-mode parallel ' '$V/dnsproxy.cmd' &&
+		grep -q -- '--cache-optimistic --cache-min-ttl 30 ' '$V/dnsproxy.cmd'"
 
 	# TR-069 client / SNMP agent: off unless their switch file exists
 	for b in cwmpClient snmpd; do
@@ -650,6 +699,43 @@ t_easymesh() {
 		sh -c "[ \"$(pin disabled 1 3 boot)\" = 'rtk-apply easymesh disabled controller 3 norestart;' ]"
 	check "nothing to do when the role matches; auto is left to the stock stack" \
 		sh -c "[ -z \"$(pin controller 1 2 boot)$(pin auto 2 3 boot)\" ]"
+}
+
+# ------------------------------------------------- WiFi defaults (first boot)
+
+t_wifi() {
+	echo "wifi (defaults written once to the stock configuration)"
+	local D="$W/wifi"
+	mkdir -p "$D"
+	{
+		echo "vendor_up() { :; }"
+		echo "mib_get() { sed -n \"s/^\$1=//p\" '$D/mib'; }"
+		echo "mib_set() { echo \"set \$1 \$2\" >> '$D/calls'; sed -i \"s/^\$1=.*/\$1=\$2/\" '$D/mib'; }"
+		echo "apply_after() { echo \"apply \$*\" >> '$D/calls'; }"
+		echo "logger() { :; }"
+		echo "uci() { case \"\$2\" in get) cat '$D/step' 2>/dev/null ;; set) echo \"\${3#*=}\" > '$D/step' ;; esac; }"
+	} > "$D/env.sh"
+	sed '/^\. /d' "$TOP/package/rtk-vendor/files/usr/libexec/rtk/post-boot.d/35-wifi-defaults" > "$D/wd"
+	wd() { # step mode width -> set calls, one line
+		printf '%s\n' WLAN_PHY_BAND_SELECT=2 WLAN1_PHY_BAND_SELECT=1 WLAN_BAND=204 WLAN1_BAND=138 \
+			WLAN_CHANNELWIDTH=2 WLAN1_CHANNELWIDTH=0 WLAN_OFDMA_ENABLED=0 WLAN1_OFDMA_ENABLED=1 \
+			WLAN_11NCOEXIST=1 WLAN1_11NCOEXIST=1 WLAN_MBSSIB_TBL.0.wlanBand=204 WLAN_MBSSIB_TBL.1.wlanBand=204 \
+			WLAN1_MBSSIB_TBL.0.wlanBand=138 WLAN_MBSSIB_TBL.0.ssid=a WLAN1_MBSSIB_TBL.0.ssid=b > "$D/mib"
+		echo "$1" > "$D/step"; : > "$D/calls"
+		NIJIKA_WIFI_MODE="$2" NIJIKA_WIFI_WIDTH="$3" "$BB" sh -c ". '$D/env.sh'; . '$D/wd'"
+		grep -v FT_ENABLE "$D/calls" | tr '\n' ';'
+	}
+	check "B1 profile: 802.11ax only on every SSID, OFDMA, 160 MHz / 40 MHz without 20/40 coexistence" sh -c "
+		[ \"$(wd 2 '5g=128 2g=128' '5g=3 2g=1')\" = 'set WLAN_BAND 128;set WLAN_MBSSIB_TBL.0.wlanBand 128;set WLAN_MBSSIB_TBL.1.wlanBand 128;set WLAN_OFDMA_ENABLED 1;set WLAN_CHANNELWIDTH 3;set WLAN1_BAND 128;set WLAN1_MBSSIB_TBL.0.wlanBand 128;set WLAN1_CHANNELWIDTH 1;set WLAN1_11NCOEXIST 0;apply wlan;' ] &&
+		[ \"\$(cat '$D/step')\" = 3 ]"
+	check "empty profile (A1): step 3 changes nothing, done once" sh -c "
+		[ -z \"$(wd 2 '' '')\" ] && [ \"\$(cat '$D/step')\" = 3 ] && [ -z \"$(wd 3 '5g=128' '5g=3')\" ]"
+	check "device profiles: B1 WiFi defaults, A1 stock, recorded in /etc/nijika_release" sh -c "
+		grep -qx \"DEVICE_WIFI_MODE='5g=128 2g=128'\" '$TOP/devices/dpn-fx3060v-b1/device.conf' &&
+		grep -qx \"DEVICE_WIFI_WIDTH='5g=3 2g=1'\" '$TOP/devices/dpn-fx3060v-b1/device.conf' &&
+		grep -qx \"DEVICE_WIFI_MODE=''\" '$TOP/devices/dpn-fx3060v-a1/device.conf' &&
+		grep -q 'NIJIKA_WIFI_MODE=.\${DEVICE_WIFI_MODE' '$TOP/scripts/build-rootfs.sh' &&
+		grep -q 'NIJIKA_WIFI_WIDTH=.\${DEVICE_WIFI_WIDTH' '$TOP/scripts/build-rootfs.sh'"
 }
 
 # ------------------------------------------- native helpers (rtk-apply)
@@ -1526,10 +1612,10 @@ PYEOF
 
 # ------------------------------------------------------------------- main
 
-groups="${*:-syntax json lint origin banks parsers wrapper ucimirror spi lanmgmt apply qos easymesh ddns wireguard announce kmod helpers stockshell bootenv fwu banner theme}"
+groups="${*:-syntax json lint origin banks parsers wrapper ucimirror spi lanmgmt apply qos easymesh wifi ddns wireguard announce kmod helpers stockshell bootenv fwu banner theme}"
 for g in $groups; do
 	case "$g" in
-		syntax|json|lint|origin|banks|parsers|wrapper|ucimirror|spi|lanmgmt|apply|qos|easymesh|ddns|wireguard|announce|kmod|helpers|stockshell|bootenv|fwu|banner|theme) "t_$g" ;;
+		syntax|json|lint|origin|banks|parsers|wrapper|ucimirror|spi|lanmgmt|apply|qos|easymesh|wifi|ddns|wireguard|announce|kmod|helpers|stockshell|bootenv|fwu|banner|theme) "t_$g" ;;
 		*) echo "unknown group: $g"; exit 2 ;;
 	esac
 done

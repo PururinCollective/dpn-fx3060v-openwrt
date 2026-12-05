@@ -10,6 +10,11 @@
 #      2.4 GHz without 802.11b (b/g/n/ax -> g/n/ax): no slow CCK rates
 #   2  band steering on (prefer 5 GHz) when both main SSIDs already share
 #      name and security; the Wireless page keeps it in step afterwards
+#   3  the device profile's mode and channel width per band
+#      (NIJIKA_WIFI_MODE / NIJIKA_WIFI_WIDTH in /etc/nijika_release, from
+#      DEVICE_WIFI_* of devices/<id>/device.conf; empty: nothing to do).
+#      B1: 802.11ax only on both bands, 160 MHz (5 GHz) and 40 MHz (2.4 GHz);
+#      OFDMA on with the 802.11ax modes, BSS colouring (nijika.wifi) stays on
 # What is changed later (LuCI Network > Wireless, stock GUI) stays.
 
 . /lib/functions.sh
@@ -18,7 +23,7 @@
 
 done=$(uci -q get nijika.vendor.wifi_defaults)
 case "$done" in ''|*[!0-9]*) done=0 ;; esac
-[ "$done" -ge 2 ] && exit 0
+[ "$done" -ge 3 ] && exit 0
 vendor_up || exit 0
 
 changed=0
@@ -49,12 +54,55 @@ for f in ssid encrypt wpaPSK; do
 done
 sc=$(mib_get WIFI_STA_CONTROL)
 case "$sc" in ''|*[!0-9]*) sc=0 ;; esac
-[ $same = 1 ] && [ $((sc & 1)) = 0 ] && set_if WIFI_STA_CONTROL $((sc | 1))
+[ "$done" -lt 2 ] && [ $same = 1 ] && [ $((sc & 1)) = 0 ] && set_if WIFI_STA_CONTROL $((sc | 1))
 
-uci -q set nijika.vendor.wifi_defaults=2
+# 3: mode and channel width of the device profile. Radio per band from
+# WLAN*_PHY_BAND_SELECT (1 2.4 GHz, 2 5 GHz); not set: wlan0 5 GHz, wlan1
+# 2.4 GHz (the stock layout).
+# prof_get "5g=128 2g=128" 5g -> 128
+prof_get() {
+	local e
+	for e in $1; do
+		[ "${e%%=*}" = "$2" ] && { echo "${e#*=}"; return 0; }
+	done
+	return 0
+}
+if [ "$done" -lt 3 ]; then
+	for r in WLAN WLAN1; do
+		case "$(mib_get "${r}_PHY_BAND_SELECT")" in
+			1) b=2g ;;
+			2) b=5g ;;
+			*) [ $r = WLAN ] && b=5g || b=2g ;;
+		esac
+		mode=$(prof_get "${NIJIKA_WIFI_MODE:-}" $b)
+		width=$(prof_get "${NIJIKA_WIFI_WIDTH:-}" $b)
+		case "$mode" in
+			''|*[!0-9]*) ;;
+			*)
+				# as the Wireless page: the radio's band goes to every SSID
+				set_if "${r}_BAND" "$mode"
+				for i in 0 1 2 3 4 5; do
+					[ -n "$(mib_get "${r}_MBSSIB_TBL.$i.wlanBand")" ] &&
+						set_if "${r}_MBSSIB_TBL.$i.wlanBand" "$mode"
+				done
+				[ $((mode & 128)) -ne 0 ] && set_if "${r}_OFDMA_ENABLED" 1
+				;;
+		esac
+		case "$width" in
+			''|*[!0-9]*) ;;
+			*)
+				set_if "${r}_CHANNELWIDTH" "$width"
+				# 2.4 GHz at 40 MHz: no 20/40 coexistence fallback to 20 MHz
+				[ $b = 2g ] && [ "$width" = 1 ] && set_if "${r}_11NCOEXIST" 0
+				;;
+		esac
+	done
+fi
+
+uci -q set nijika.vendor.wifi_defaults=3
 uci -q commit nijika
 
 [ $changed = 1 ] || exit 0
-logger -t rtk-vendor "WiFi defaults applied (step $done -> 2)"
+logger -t rtk-vendor "WiFi defaults applied (step $done -> 3)"
 apply_after wlan
 exit 0

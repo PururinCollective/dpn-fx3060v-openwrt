@@ -95,21 +95,53 @@ fw_check() {
 
 	fw_check_hw "$img" || return 1
 
-	[ "$(tar -xOf "$img" "$FW_ROOT" | head -c 4)" = "hsqs" ] || {
+	# head closes the pipe after 4 bytes: tar's "Broken pipe" is expected
+	[ "$(tar -xOf "$img" "$FW_ROOT" 2>/dev/null | head -c 4)" = "hsqs" ] || {
 		echo "rootfs is not a squashfs image"
 		return 1
 	}
 
-	for m in "$FW_DTB:ubi_DTB0" "$FW_KERNEL:ubi_k0" "$FW_ROOT:ubi_r0"; do
+	fw_check_size "$img" || return 1
+
+	return 0
+}
+
+# fw_check_size IMAGE: dtb, kernel and rootfs against the volumes of the bank
+# fw_flash writes (the inactive one). A rootfs volume that is too small (the
+# stock layout of some units: ubi_r0/ubi_r1 26284032 bytes, 207 LEBs, while
+# pfl_rootfs*_sz is 0x4600000) is grown to NIJIKA_ROOTFS_MAX by fw_flash when
+# the free erase blocks allow it, as the factory installer does (fwu.sh).
+# Sets FW_GROW to the volume name to grow, or empty.
+fw_check_size() {
+	local img="$1" bank m size vol limit leb free need max="${NIJIKA_ROOTFS_MAX:-}"
+	FW_GROW=""
+	case "$(running_bank)" in
+		0) bank=1 ;;
+		1) bank=0 ;;
+		*) bank=0 ;;
+	esac
+	for m in "$FW_DTB:ubi_DTB$bank" "$FW_KERNEL:ubi_k$bank" "$FW_ROOT:ubi_r$bank"; do
 		size=$(fw_member_size "$img" "${m%%:*}")
 		vol=$(ubi_vol_dev "${m#*:}") || continue
 		limit=$(cat "/sys/class/ubi/${vol#/dev/}/data_bytes" 2>/dev/null)
-		[ -n "$limit" ] && [ "$size" -gt "$limit" ] && {
-			echo "'${m%%:*}' ($size bytes) does not fit ${m#*:} ($limit bytes)"
-			return 1
-		}
+		[ -n "$limit" ] && [ -n "$size" ] && [ "$size" -gt "$limit" ] || continue
+		if [ "${m%%:*}" = "$FW_ROOT" ] && [ -n "$max" ] && [ "$size" -le "$max" ]; then
+			leb=$(cat /sys/class/ubi/ubi0/eraseblock_size 2>/dev/null)
+			free=$(cat /sys/class/ubi/ubi0/avail_eraseblocks 2>/dev/null)
+			if [ -n "$leb" ] && [ "$leb" -gt 0 ] && [ -n "$free" ]; then
+				need=$(( (max + leb - 1) / leb - (limit + leb - 1) / leb ))
+				if [ "$need" -le "$free" ]; then
+					FW_GROW="${m#*:}"
+					echo "'${m%%:*}' ($size bytes) does not fit ${m#*:} ($limit bytes): ${m#*:} is grown to $max bytes ($need of $free free erase blocks)"
+					continue
+				fi
+				echo "'${m%%:*}' ($size bytes) does not fit ${m#*:} ($limit bytes); growing it to $max bytes needs $need free erase blocks, $free available"
+				return 1
+			fi
+		fi
+		echo "'${m%%:*}' ($size bytes) does not fit ${m#*:} ($limit bytes)"
+		return 1
 	done
-
 	return 0
 }
 
@@ -201,6 +233,16 @@ fw_flash() {
 	esac
 
 	echo "$FW_FMT image, running bank: $cur, writing bank: $target"
+
+	# a too small rootfs volume (fw_check_size): grow it first; the volume
+	# keeps its id, so root=31:8 / 31:11 stays valid
+	if [ "$FW_GROW" = "ubi_r$target" ]; then
+		echo "growing ubi_r$target to $NIJIKA_ROOTFS_MAX bytes"
+		"$RTK_GLIBC" "$RTK/bin/ubirsvol" /dev/ubi0 -N "ubi_r$target" -s "$NIJIKA_ROOTFS_MAX" || {
+			echo "growing ubi_r$target failed"
+			return 1
+		}
+	fi
 
 	for m in "$FW_DTB:ubi_DTB" "$FW_KERNEL:ubi_k" "$FW_ROOT:ubi_r"; do
 		member="${m%%:*}"

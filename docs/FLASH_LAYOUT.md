@@ -117,4 +117,10 @@ The standard OpenWrt NAND sysupgrade tar, made by the ImageBuilder's
 
 sysupgrade requires the metadata (`REQUIRE_IMAGE_METADATA=1`). The CRC
 replaces `md5.txt` as the integrity check, and `sw_version<n>` is set to
-`<dist>_<version>` from the metadata.
+`<dist>_<version>` from the metadata. The sizes are checked against the
+volumes of the bank that is written (the inactive one). A rootfs larger than
+that bank's `ubi_r<n>` but not larger than the profile size
+(`NIJIKA_ROOTFS_MAX`, 0x4600000) is accepted when enough erase blocks are
+free: `fw_flash` grows the volume with the stock `ubirsvol` before writing,
+as `fwu.sh` does (`fw_check_size` in `usr/lib/nijika/fw.sh`). Seen on an A1
+with 26284032-byte `ubi_r` volumes, as on the B1.

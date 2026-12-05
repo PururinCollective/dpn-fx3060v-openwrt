@@ -279,7 +279,11 @@ off again without a WAN restart.
 
 `nijika-doh` (START=60) runs `/usr/libexec/nijika/dnsproxy-run` under procd:
 `dnsproxy --listen 0.0.0.0 --port 53` (one IPv6 socket that also takes IPv4),
-`--upstream <resolver>`, `--bootstrap` for each bootstrap DNS, a cache, and
+`--upstream` for each entry of the `nijika.doh.upstream` list (DNS over HTTPS,
+TLS, QUIC, HTTP/3, DNS stamps, plain DNS; the older single `resolver_url` is
+migrated to the list), `--upstream-mode parallel` (default; `load_balance`,
+`fastest_addr`), `--fallback` for each fallback resolver, `--bootstrap` for
+each bootstrap DNS, the cache settings, `--http3`, `--timeout`, and
 `--upstream [/<isp domains>/]127.0.0.1:5054` plus
 `--private-rdns-upstream 127.0.0.1:5054`, so the ISP domains and reverse
 lookups of private addresses go to the stock dnsmasq and leave on the right

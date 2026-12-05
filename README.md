@@ -57,9 +57,12 @@ PON, OMCI, WAN, WiFi and VoIP from the existing configuration (MIB).
   the VoIP configuration server, among others). It runs on ports 8080/443 and is
   firewalled to the router itself unless you set `nijika boa lan`; LuCI owns
   port 80.
-* **DNS over HTTPS** for the LAN and the router, on by default with
-  `https://b.hitoha.moe/dns-query`. AdGuard `dnsproxy` is the DNS server on
-  port 53. The stock DNS server (dnsmasq) moves to 127.0.0.1 and answers only
+* **Secure DNS** (Services > Secure DNS) for the LAN and the router: DNS over
+  HTTPS on by default with `https://b.hitoha.moe/dns-query`. AdGuard
+  `dnsproxy` is the DNS server on port 53. Several upstream resolvers (DNS
+  over HTTPS, TLS, QUIC, HTTP/3, DNS stamps, plain DNS) are asked in parallel
+  by default (or load balance, fastest address), with fallback resolvers,
+  cache settings and HTTP/3. The stock DNS server (dnsmasq) moves to 127.0.0.1 and answers only
   the ISP's own domains (voice/IMS, TR-069) and reverse lookups of private
   addresses with the ISP's DNS, so phone and remote management keep working.
 * **Dynamic DNS** (Services > DDNS) in place of the stock client: the stock
@@ -350,7 +353,10 @@ never overwritten.
   NijikaWrt in both banks this is a normal A/B update. sysupgrade checks the
   board (`dlink,dpn-fx3060v-a1`) and the image CRC from the fwtool metadata. The
   new bank is tried once (60 s U-Boot watchdog) and committed after a good boot;
-  OpenWrt settings are kept unless `-n` is given.
+  OpenWrt settings are kept unless `-n` is given. A rootfs volume of the other
+  bank that is too small for the image (some units ship 25 MiB `ubi_r0` /
+  `ubi_r1`) is grown to 70 MiB first, when enough UBI erase blocks are free,
+  as the factory installer does.
 * **One bank keeps the stock firmware**: at least V1.1.2 on the A1 (V2.0.6 on
   the B1). NijikaWrt in both banks, or an older stock bank, is `[FAIL]` in
   `nijika boot`: write the stock firmware back to one bank. This is a
@@ -535,7 +541,7 @@ nijika boot [status|0|1|toggle|try N] firmware bank selection
 nijika upgrade [--commit] <fw.bin>    write firmware to the other bank
 nijika mib get|set|def|all|chain      stock configuration database
 nijika boa [hidden|lan]               stock D-Link GUI on :8080: router-only or LAN
-nijika doh [on|off|url <URL>]         DNS over HTTPS status / switch / resolver
+nijika doh [on|off|url|add|del <upstream>|mode <mode>]   Secure DNS status / switch / upstreams / upstream mode
 nijika announce [on|off|lldp on|off|mndp on|off|once]   LLDP / MNDP neighbor announcements
 nijika uci [sync|diff]                /etc/config/rtk against the stock flash
 nijika apply wan [n]|firewall|lan|wlan|voip|gpon   apply the stock config to the running stack
@@ -557,11 +563,20 @@ nijika banner | version | rtk [cmd]
 | `banner.animate` | `ssh` | `always`, `ssh`, `never` (serial at 115200 is slow) |
 | `banner.color` | `auto` | `truecolor`, `256`, `16`, `none` |
 | `pon.cache_ttl` | `5` | PON status is read on demand (LuCI, `nijika info`, banner) and reused this many seconds |
-| `doh.enabled` | `1` | DNS over HTTPS for the LAN and the router |
-| `doh.resolver_url` | `https://b.hitoha.moe/dns-query` | RFC 8484 resolver |
-| `doh.bootstrap_dns` | `1.1.1.1,8.8.8.8` | plain DNS used only to look up the resolver's host name |
+| `doh.enabled` | `1` | Secure DNS (Services > Secure DNS) for the LAN and the router |
+| `doh.upstream` | `https://b.hitoha.moe/dns-query` | list of upstream resolvers: `https://` (DoH), `tls://` (DoT), `quic://` (DoQ), `h3://`, `sdns://`, plain DNS; replaces `doh.resolver_url` (migrated on upgrade) |
+| `doh.upstream_mode` | `parallel` | `parallel` (every upstream at once), `load_balance`, `fastest_addr` |
+| `doh.fallback` | (none) | list of resolvers used when every upstream fails |
+| `doh.bootstrap_dns` | `1.1.1.1,8.8.8.8` | plain DNS used only to look up the resolvers' host names |
 | `doh.stock_port` | `5054` | port of the stock dnsmasq (127.0.0.1) while `dnsproxy` serves port 53 |
+| `doh.cache` | `1` | `dnsproxy` cache on/off |
 | `doh.cache_size` | `1048576` | `dnsproxy` cache, in bytes |
+| `doh.cache_optimistic` | `0` | answer expired entries at once and refresh them |
+| `doh.cache_min_ttl` / `doh.cache_max_ttl` | `0` | TTL limits of cached entries, in seconds (`0`: none) |
+| `doh.http3` | `0` | HTTP/3 for `https://` upstreams that offer it |
+| `doh.timeout` | `10` | upstream timeout, in seconds |
+| `doh.ipv6_disabled` | `0` | answer AAAA lookups with no address |
+| `doh.refuse_any` | `0` | refuse ANY lookups |
 | `ddns.enabled` | `1` | dynamic DNS (Services > DDNS) for the enabled `ddns_host` entries |
 | `ddns.interface` | `auto` | WAN whose address is published: `auto` = the default route's (`ppp0`), or an interface name |
 | `ddns.ip_url` | `http://ip1.dynupdate.no-ip.com/`, `https://api.ipify.org/`, `https://ipv4.icanhazip.com/` | where the public address is asked when the WAN's is not public (CGNAT, private, reserved) |
@@ -655,8 +670,8 @@ the stock configuration (PPPoE, WiFi keys) and is readable by root only.
 * **Default DNS and other shipped defaults** (the DoH resolver and bootstrap
   DNS, vendor management off, branding; the full list is in
   [AGENTS.md](AGENTS.md#2-protected-defaults-repo-members-only)) are changed
-  by repo members only. On your own router, set them in *Nijika > Settings*
-  or with `nijika doh url <URL>`.
+  by repo members only. On your own router, set them in *Services > Secure
+  DNS* or with `nijika doh url <URL>` / `nijika doh add <URL>`.
 * **Other hardware variants** (B1 and others): talk to the author or a repo
   member first, and send the work back here as a pull request
   ([docs/PORTING.md](docs/PORTING.md)). The UART log of the variant is a

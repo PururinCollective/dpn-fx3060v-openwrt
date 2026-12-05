@@ -151,5 +151,17 @@ Same partitions and U-Boot environment as the A1, but smaller rootfs volumes:
 ## WiFi and voice
 
 * Two PCIe WiFi chips: `10ec:c852` (bus 0000) and `10ec:0192` (bus 0001),
-  `rtw` PHL driver.
+  `rtw` PHL driver. The A1 UART log shows the same two chips
+  (`hal_cfg_fw_8852c`, `hal_cfg_fw_8192xb`, module `rtk_wifi6`).
+* `wlan0` is 5 GHz (RTL8852CE, `WLAN_PHY_BAND_SELECT=2`), `wlan1` is
+  2.4 GHz (RTL8192XB, `WLAN1_PHY_BAND_SELECT=1`). NijikaWrt r50 on the test
+  unit: both hostapd instances `state=ENABLED`, beacons sent on both radios
+  (`/proc/net/rtk_wifi6/wlan*/bcn_stats`), all wlan interfaces in `br0`;
+  5 GHz on channel 36 at 160 MHz, 2.4 GHz at 20 MHz with
+  `WLAN1_CHANNELWIDTH=1` and `WLAN1_11NCOEXIST=1` (20/40 coexistence).
+* WiFi defaults of the profile (`DEVICE_WIFI_MODE`, `DEVICE_WIFI_WIDTH`,
+  written once by `post-boot.d/35-wifi-defaults`, step 3): 802.11ax only
+  (`WLAN_BAND` 128) on both radios, OFDMA on, 160 MHz on 5 GHz, 40 MHz on
+  2.4 GHz with `WLAN1_11NCOEXIST=0` (libmib then forces 40 MHz,
+  `force_2g_40m`). BSS colouring is on by default for every device.
 * FXS: DUSLIC XS (`DUSLIC XS device driver, version 1.3.1.0`), TAPI 4.17.

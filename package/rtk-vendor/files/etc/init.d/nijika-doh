@@ -1,11 +1,12 @@
 #!/bin/sh /etc/rc.common
 # SPDX-License-Identifier: GPL-2.0-only
 
-# DNS over HTTPS for the LAN and the router itself: dnsproxy (AdGuard) is the
-# DNS server on port 53. The stock dnsmasq moves to 127.0.0.1:<stock_port>
+# Secure DNS for the LAN and the router itself: dnsproxy (AdGuard) is the
+# DNS server on port 53, with the upstreams of nijika.doh (DNS over HTTPS,
+# TLS, QUIC; asked in parallel by default). The stock dnsmasq moves to 127.0.0.1:<stock_port>
 # and answers only the ISP's own domains (voice/IMS, TR-069) and private
 # reverse lookups, with the ISP's DNS. Off: the stock dnsmasq is on port 53
-# again. Settings: nijika.doh (LuCI: Nijika > Settings, CLI: nijika doh).
+# again. Settings: nijika.doh (LuCI: Services > Secure DNS, CLI: nijika doh).
 
 START=60
 USE_PROCD=1

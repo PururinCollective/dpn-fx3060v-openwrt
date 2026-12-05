@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: GPL-2.0-only
 
 # Start dnsproxy (AdGuard) as the DNS server of the LAN and the router
-# (/etc/init.d/nijika-doh, nijika.doh): port 53 on every address (one IPv6
-# socket that also takes IPv4), lookups to the DNS over HTTPS resolver.
+# (/etc/init.d/nijika-doh, nijika.doh, LuCI Services > Secure DNS): port 53
+# on every address (one IPv6 socket that also takes IPv4), lookups to the
+# upstream list (DNS over HTTPS, TLS, QUIC, HTTP/3, DNS stamps, plain DNS),
+# by default all of them in parallel (upstream_mode).
 # The ISP's own domains (voice/IMS, TR-069; the server=/.../ and local=/.../
 # lines of the stock dnsmasq config, listed by the stock dnsmasq wrapper in
 # /rtk/var/nijika/dns-split) and reverse lookups of private addresses go to
@@ -15,18 +17,80 @@
 . /lib/functions.sh
 
 SPLIT=${NIJIKA_DNS_SPLIT:-/rtk/var/nijika/dns-split}
+DEF_UPSTREAM='https://b.hitoha.moe/dns-query'
 mode="$1"
 
+# an upstream entry: no blanks, not an option of its own
+upstream_ok() {
+	case "$1" in
+		''|-*|*[!A-Za-z0-9:/._@%?=\&~+,\[\]-]*) return 1 ;;
+	esac
+	return 0
+}
+
+# flag VALUE -> 1 or 0
+bool() {
+	case "$1" in 1|on|true|yes|enabled) echo 1 ;; *) echo 0 ;; esac
+}
+
+# a whole number, or the default
+num() {
+	case "$1" in ''|*[!0-9]*) echo "$2" ;; *) echo "$1" ;; esac
+}
+
 config_load nijika
-config_get url doh resolver_url 'https://b.hitoha.moe/dns-query'
+config_get ups doh upstream ''
+# before the upstream list: one resolver (resolver_url)
+[ -n "$ups" ] || config_get ups doh resolver_url "$DEF_UPSTREAM"
+config_get umode doh upstream_mode parallel
+config_get fb doh fallback ''
 config_get boot doh bootstrap_dns '1.1.1.1,8.8.8.8'
 config_get port doh stock_port 5054
-config_get cache doh cache_size 1048576
-stock="127.0.0.1:$port"
+config_get cache doh cache 1
+config_get csize doh cache_size 1048576
+config_get copt doh cache_optimistic 0
+config_get cmin doh cache_min_ttl 0
+config_get cmax doh cache_max_ttl 0
+config_get h3 doh http3 0
+config_get tmo doh timeout 10
+config_get v6off doh ipv6_disabled 0
+config_get rany doh refuse_any 0
+stock="127.0.0.1:$(num "$port" 5054)"
 
-set -- /usr/bin/dnsproxy --listen 0.0.0.0 --port 53 --upstream "$url" \
-	--cache --cache-size "$cache" \
-	--use-private-rdns --private-rdns-upstream "$stock"
+set -- /usr/bin/dnsproxy --listen 0.0.0.0 --port 53
+n=0
+for u in $ups; do
+	upstream_ok "$u" || continue
+	set -- "$@" --upstream "$u"
+	n=$((n + 1))
+done
+[ $n -gt 0 ] || set -- "$@" --upstream "$DEF_UPSTREAM"
+
+case "$umode" in
+	parallel|load_balance|fastest_addr) ;;
+	*) umode=parallel ;;
+esac
+set -- "$@" --upstream-mode "$umode"
+
+for u in $fb; do
+	upstream_ok "$u" && set -- "$@" --fallback "$u"
+done
+
+if [ "$(bool "$cache")" = 1 ]; then
+	set -- "$@" --cache --cache-size "$(num "$csize" 1048576)"
+	[ "$(bool "$copt")" = 1 ] && set -- "$@" --cache-optimistic
+	[ "$(num "$cmin" 0)" -gt 0 ] && set -- "$@" --cache-min-ttl "$cmin"
+	[ "$(num "$cmax" 0)" -gt 0 ] && set -- "$@" --cache-max-ttl "$cmax"
+fi
+
+[ "$(bool "$h3")" = 1 ] && set -- "$@" --http3
+tmo=$(num "$tmo" 10)
+[ "$tmo" -gt 0 ] || tmo=10
+set -- "$@" --timeout "${tmo}s"
+[ "$(bool "$v6off")" = 1 ] && set -- "$@" --ipv6-disabled
+[ "$(bool "$rany")" = 1 ] && set -- "$@" --refuse-any
+
+set -- "$@" --use-private-rdns --private-rdns-upstream "$stock"
 for b in $(echo "$boot" | tr ',' ' '); do
 	set -- "$@" --bootstrap "$b"
 done

@@ -36,8 +36,9 @@ config vendor 'vendor'
 	option easymesh 'controller'
 	# wifi_defaults: the last step of the NijikaWrt WiFi defaults written to
 	# the stock configuration at first boot (1: OFDMA, 802.11r, 2.4 GHz
-	# without 802.11b; 2: band steering when the SSIDs match); delete it to
-	# write them again.
+	# without 802.11b; 2: band steering when the SSIDs match; 3: the device
+	# profile's WiFi mode and channel width, DEVICE_WIFI_* of
+	# devices/<id>/device.conf); delete it to write them again.
 	# Keep SSH/LuCI reachable from the LAN through the stock firewall.
 	option lan_mgmt '1'
 	option lan_ifname 'br0'
@@ -82,17 +83,40 @@ config uci 'uci'
 	option tables 'ATM_VC_TBL WLAN_MBSSIB_TBL WLAN1_MBSSIB_TBL'
 
 config doh 'doh'
-	# DNS over HTTPS for the LAN and the router: dnsproxy is the DNS server
-	# on port 53. The stock dnsmasq moves to 127.0.0.1:<stock_port> and
-	# answers only the ISP's own domains (voice/IMS, TR-069) and reverse
-	# lookups of private addresses, with the ISP's DNS.
+	# Secure DNS (LuCI: Services > Secure DNS, CLI: nijika doh): dnsproxy
+	# (AdGuard) is the DNS server on port 53 for the LAN and the router. The
+	# stock dnsmasq moves to 127.0.0.1:<stock_port> and answers only the
+	# ISP's own domains (voice/IMS, TR-069) and reverse lookups of private
+	# addresses, with the ISP's DNS.
 	option enabled '1'
-	option resolver_url 'https://b.hitoha.moe/dns-query'
-	# Plain DNS used only to look up the resolver's host name.
+	# Upstream resolvers, one per entry: https:// (DNS over HTTPS),
+	# tls:// (DNS over TLS), quic:// (DNS over QUIC), h3:// (DoH over
+	# HTTP/3), sdns:// (DNS stamp), or a plain DNS address.
+	list upstream 'https://b.hitoha.moe/dns-query'
+	# parallel: every upstream is asked at once, the first answer wins;
+	# load_balance: one upstream per lookup, weighted by its speed;
+	# fastest_addr: every upstream is asked, the fastest address is answered.
+	option upstream_mode 'parallel'
+	# Resolvers used when every upstream fails (same formats). Not set: none.
+	#list fallback 'tls://1.1.1.1'
+	# Plain DNS used only to look up the upstreams' host names.
 	option bootstrap_dns '1.1.1.1,8.8.8.8'
 	option stock_port '5054'
-	# dnsproxy cache, in bytes
+	# dnsproxy cache: on/off, size in bytes, optimistic (answer expired
+	# entries at once and refresh them), TTL limits in seconds (0: none)
+	option cache '1'
 	option cache_size '1048576'
+	option cache_optimistic '0'
+	option cache_min_ttl '0'
+	option cache_max_ttl '0'
+	# HTTP/3 for https:// upstreams that offer it
+	option http3 '0'
+	# Upstream timeout in seconds
+	option timeout '10'
+	# Answer AAAA lookups with no address (IPv4-only networks)
+	option ipv6_disabled '0'
+	# Refuse ANY lookups
+	option refuse_any '0'
 
 config ddns 'ddns'
 	# Dynamic DNS (LuCI: Services > DDNS, /usr/libexec/nijika/ddns): the A

@@ -61,24 +61,6 @@ return view.extend({
 		o.default = 'br0';
 		o.depends('lan_mgmt', '1');
 
-		s = m.section(form.NamedSection, 'doh', 'doh', _('DNS over HTTPS'),
-			_('This page is used to configure DNS over HTTPS. The DNS proxy (dnsproxy) serves port 53 for the LAN and the router and sends every lookup to the resolver below. The stock DNS server (dnsmasq) moves to 127.0.0.1 and answers only the ISP\'s own domains (voice/IMS, TR-069 management) and reverse lookups of private addresses with the ISP\'s DNS, so phone and remote management keep working.'));
-		o = s.option(form.Flag, 'enabled', _('Enable'));
-		o.default = '1';
-		o.rmempty = false;
-		o = s.option(form.Value, 'resolver_url', _('Resolver URL'), _('RFC 8484 endpoint.'));
-		o.placeholder = 'https://b.hitoha.moe/dns-query';
-		o.default = 'https://b.hitoha.moe/dns-query';
-		o.validate = function(id, v) {
-			return /^https:\/\/[^\s\/]+\/\S*$/.test(v) ? true : _('Expected https://host/path');
-		};
-		o.depends('enabled', '1');
-		o = s.option(form.Value, 'bootstrap_dns', _('Bootstrap DNS'),
-			_('Plain DNS servers, comma separated, used only to look up the resolver\'s host name.'));
-		o.placeholder = '1.1.1.1,8.8.8.8';
-		o.default = '1.1.1.1,8.8.8.8';
-		o.depends('enabled', '1');
-
 		s = m.section(form.NamedSection, 'firewall', 'firewall', _('Stock SPI firewall'),
 			_('The <em>SPI Firewall</em> switches of the stock GUI (Firewall &gt; IPv4/IPv6 Port Filtering): the default action of the stock forwarding filter. <em>Off</em> allows new connections both ways, <em>On</em> drops new incoming ones (stock default; outgoing stays allowed). NijikaWrt writes them to the stock configuration at every boot; a change here is applied at once (with live apply on). The router\'s own services (LuCI, SSH, stock GUI) are guarded by separate rules either way. The stock configuration is shared with the stock firmware bank.'));
 		o = s.option(form.ListValue, 'spi_ipv4', _('IPv4'),

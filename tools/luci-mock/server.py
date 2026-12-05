@@ -40,7 +40,7 @@ THEME = os.environ.get('LUCI_THEME', 'footstrap')
 CACHE = os.path.join(tempfile.gettempdir(), 'nijika-luci-mock')
 HTDOCS = [CACHE] + sorted(os.path.join(TOP, 'package', p, 'htdocs') for p in os.listdir(os.path.join(TOP, 'package'))
                           if os.path.isdir(os.path.join(TOP, 'package', p, 'htdocs')))
-VIEWS = ['status', 'quicksetup', 'wan', 'lan', 'wlan', 'portfw', 'dmz', 'qos', 'voip', 'upnp', 'ddns', 'wireguard', 'gpon', 'provision', 'identity', 'mib', 'firmware', 'settings']
+VIEWS = ['status', 'quicksetup', 'wan', 'lan', 'wlan', 'portfw', 'dmz', 'qos', 'voip', 'upnp', 'ddns', 'dns', 'wireguard', 'gpon', 'provision', 'identity', 'mib', 'firmware', 'settings']
 OVERVIEW_DROPPED = ('29_ports.js', '30_network.js', '40_dhcp.js', '50_dsl.js', '60_wifi.js')   # scripts/assemble.sh
 BOOT = time.time()
 
@@ -248,8 +248,10 @@ UCI = {'nijika': {
     'banner': {'.type': 'banner', '.name': 'banner', '.anonymous': False, 'animate': 'always', 'color': 'auto'},
     'pon': {'.type': 'pon', '.name': 'pon', '.anonymous': False, 'cache_ttl': '5'},
     'doh': {'.type': 'doh', '.name': 'doh', '.anonymous': False, 'enabled': '1',
-            'resolver_url': 'https://b.hitoha.moe/dns-query', 'bootstrap_dns': '1.1.1.1,8.8.8.8', 'stock_port': '5054',
-            'cache_size': '1048576'},
+            'upstream': ['https://b.hitoha.moe/dns-query'], 'upstream_mode': 'parallel',
+            'bootstrap_dns': '1.1.1.1,8.8.8.8', 'stock_port': '5054',
+            'cache': '1', 'cache_size': '1048576', 'cache_optimistic': '0', 'cache_min_ttl': '0', 'cache_max_ttl': '0',
+            'http3': '0', 'timeout': '10', 'ipv6_disabled': '0', 'refuse_any': '0'},
     'firewall': {'.type': 'firewall', '.name': 'firewall', '.anonymous': False, 'spi_ipv4': 'off', 'spi_ipv6': 'off'},
     'ui': {'.type': 'ui', '.name': 'ui', '.anonymous': False, 'developer': '0'},
     'announce': {'.type': 'announce', '.name': 'announce', '.anonymous': False, 'lldp': '1', 'mndp': '1'},

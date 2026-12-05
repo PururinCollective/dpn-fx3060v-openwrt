@@ -75,14 +75,15 @@ Rules:
   (`true` for a member). When it cannot be confirmed (no `gh`, a fork, an
   outside pull request), leave them as they are and say why.
 * Users who want other values set them on their own router, not in the
-  source: Nijika > Settings in LuCI, `nijika doh url <URL>`, or
-  `uci set nijika.doh.resolver_url=...`.
+  source: Services > Secure DNS in LuCI, `nijika doh url <URL>`, or
+  `uci add_list nijika.doh.upstream=...`.
 * A change by a member updates every copy together. For DoH these are
   `package/nijika-base/files/etc/config/nijika`,
   `package/nijika-base/files/etc/uci-defaults/90-nijika-defaults`,
   `package/rtk-vendor/files/etc/init.d/nijika-doh`, the help text in
   `package/nijika/files/usr/sbin/nijika`,
-  `package/luci-app-nijika/htdocs/luci-static/resources/view/nijika/settings.js`,
+  `package/luci-app-nijika/htdocs/luci-static/resources/view/nijika/dns.js`,
+  `package/nijika/files/usr/libexec/nijika/dnsproxy-run`,
   `tools/luci-mock/server.py` and `README.md`.
 
 ## 3. Other hardware variants: with the maintainers, back to this repo

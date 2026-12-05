@@ -157,6 +157,18 @@
 		}
 	},
 
+	"admin/services/securedns": {
+		"title": "Secure DNS",
+		"order": 25,
+		"action": {
+			"type": "view",
+			"path": "nijika/dns"
+		},
+		"depends": {
+			"acl": [ "luci-app-nijika" ]
+		}
+	},
+
 	"admin/services/wireguard": {
 		"title": "WireGuard",
 		"order": 30,
