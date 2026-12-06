@@ -73,7 +73,7 @@ queue, no initialisation needed.
 | `qos` | the QoS forms after their writes: `take_qos_effect()` (`stopIPQ()`, `setupIPQ()`) |
 | `upnp` | formUpnp after its writes: `restart_upnp(CONFIGALL, 0, 0, 0)` |
 | `factory-reset` | formReboot's Restore Default without its reboot: `reset_cs_to_default(1)` |
-| `easymesh <role> <prev> <backhaul> [norestart]` | formMultiAP (0x44791c) Apply: `setupMultiAPController(role, prev, backhaul, &dhcp)` / `setupMultiAP_TMAuto()` / `setupMultiAPDisabled()`, `config_WLAN(ACT_RESTART, CONFIG_SSID_ALL)`, `Commit()` |
+| `easymesh <role> <prev> <backhaul> [norestart]` | formMultiAP (0x44791c) Apply: `setupMultiAPController(role, prev, backhaul, &dhcp)` / `setupMultiAPAgent(role, prev, backhaul, &dhcp)` (backhaul 0 or 1; it sets `DHCP_MODE` 3, then `setupDHCPClient()`, `restart_dhcp()`) / `setupMultiAP_TMAuto()` / `setupMultiAPDisabled()`, `config_WLAN(ACT_RESTART, CONFIG_SSID_ALL)`, `Commit()` |
 | `easymesh-pair` | formMultiAP Start PBC (controller): `echo 2 > /tmp/virtual_push_button` |
 | `snooping` | `rtk_multicast_snooping()` |
 | `lan-port <n>` | `restart_ethernet(n + 1)` |
@@ -235,9 +235,17 @@ has link, otherwise **agent** (`setupMultiAPAgent`, name MeshAgent_xxxx,
 `config_WLAN`, committed) and then runs WPS on the backhaul station
 (`wlan0-vxd`). TM's way to turn a spare ONT into a mesh node; on the
 gateway it cuts the LAN off. `/usr/libexec/rtk/easymesh-pin` keeps the role
-at `nijika.vendor.easymesh` (controller by default; disabled; auto = leave
-it) at boot before the WiFi starts (`rtk-apply easymesh ... norestart`) and
-on a settings change, and puts `DHCP_MODE` back to 2 after an agent.
+at `nijika.vendor.easymesh` (controller by default; agent; disabled; auto =
+leave it) at boot before the WiFi starts (`rtk-apply easymesh ... norestart`)
+and on a settings change, and puts `DHCP_MODE` back to 2 after an agent
+(unless the pinned role is agent).
+
+Wired backhaul: the stock `map_agent` looks for the controller on the
+Ethernet ports. When a LAN port has link it disables the backhaul station
+(`wlan0-vxd`) and searches for the controller there; without a backhaul
+station defined it runs on the Ethernet backhaul only. `map_checker`
+records the backhaul type (Ethernet or WiFi) from the interface the
+controller was found on and counts link and heartbeat losses on it.
 
 ## Port forwarding (formPortFw, PORT_FW_TBL)
 

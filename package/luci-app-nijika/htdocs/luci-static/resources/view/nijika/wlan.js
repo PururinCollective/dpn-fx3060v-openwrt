@@ -419,7 +419,7 @@ return view.extend({
 		/* EasyMesh: applied with its own button (the stock stack sets up
 		 * roles, backhaul SSID and 802.11k/v itself) */
 		s = m.section(form.NamedSection, 'mib', 'mib', _('EasyMesh'),
-			_('Wi-Fi EasyMesh joins mesh access points (satellites) to this router: they take over its SSIDs, and clients roam between them. As the controller this router enables 802.11k/v on every SSID, and the stock stack sets up a backhaul SSID for the satellites. NijikaWrt keeps the chosen role at every boot.'));
+			_('Wi-Fi EasyMesh joins mesh access points (satellites) to this router: they take over its SSIDs, and clients roam between them. As the controller this router enables 802.11k/v on every SSID, and the stock stack sets up a backhaul SSID for the satellites; a satellite connected to a LAN port uses the wired backhaul. As an agent this unit is such a satellite. NijikaWrt keeps the chosen role at every boot.'));
 
 		o = s.option(form.DummyValue, '_em_state', _('Status'));
 		o.cfgvalue = function() {
@@ -429,20 +429,21 @@ return view.extend({
 		};
 
 		o = unsaved(s.option(form.ListValue, '_em_role', _('Role'),
-			_('Auto is the D-Link / TM default for a spare unit: with no fibre, its WPS button turns it into a mesh node (satellite), whose LAN is a DHCP client without a DHCP server. Not for the router that serves the LAN.')));
+			_('Agent makes this unit a mesh node (satellite) of another EasyMesh controller: connect one of its LAN ports to a LAN port of the controller (wired backhaul), or pair it over WiFi. Its LAN becomes a DHCP client of the controller LAN and its DHCP server stops, so the management address of this unit changes. Auto is the D-Link / TM default for a spare unit: with no fibre, its WPS button makes it an agent. Agent and Auto are not for the router that serves the LAN.')));
 		o.value('controller', _('Controller'));
+		o.value('agent', _('Agent (mesh node)'));
 		o.value('disabled', _('Disabled'));
 		o.value('auto', _('Auto (D-Link/TM: mesh node without fibre)'));
-		if (em.role == 'agent')
-			o.value('agent', _('Agent / mesh node (set on the stock GUI or by the WPS button)'));
 		o.cfgvalue = function() { return em.role || 'disabled'; };
 
-		o = unsaved(s.option(form.ListValue, '_em_backhaul', _('Backhaul'), _('Radio the satellites connect over.')));
+		o = unsaved(s.option(form.ListValue, '_em_backhaul', _('Backhaul'),
+			_('Radio of the WiFi backhaul between the mesh nodes. A node connected to the controller with a LAN cable uses the wired backhaul. For an agent, Auto selects 5 GHz.')));
 		o.value('3', _('Auto'));
 		o.value('0', _('5 GHz'));
 		o.value('1', _('2.4 GHz'));
 		o.cfgvalue = function() { return '3'; };
 		o.depends('_em_role', 'controller');
+		o.depends('_em_role', 'agent');
 
 		o = unsaved(s.option(form.Value, '_em_name', _('Device name')));
 		o.datatype = 'maxlength(32)';
@@ -454,7 +455,8 @@ return view.extend({
 		o.onclick = function(ev, sid) {
 			var sec = this.section, val = function(n) { var w = sec.getUIElement(sid, n); return w ? w.getValue() : null; };
 			var role = val('_em_role');
-			if (role == 'agent')
+			if (role == 'agent' && em.role != 'agent' &&
+			    !confirm(_('The LAN of this unit becomes a DHCP client and its DHCP server stops. Continue?')))
 				return;
 			return nc.callEasymeshSet(role, val('_em_backhaul') || '3', val('_em_name') || '').then(function(res) {
 				notify(res, _('EasyMesh set to %s; WiFi restarts.').format(role));

@@ -10,6 +10,9 @@
 # stops and WPS goes to the backhaul station. Meant for a spare ONT used as
 # a satellite; on the gateway it cuts the LAN off. So NijikaWrt keeps the
 # role at controller (or disabled) unless nijika.vendor.easymesh is auto.
+# A unit used as a satellite sets nijika.vendor.easymesh to agent: the role
+# is pinned at agent, and the LAN is a DHCP client of the controller's LAN
+# (wired backhaul over a LAN port, or the WiFi backhaul).
 #   easymesh-pin boot   before the stock WiFi starts: configuration only
 #   easymesh-pin        at runtime (nijika reload): also restarts WiFi
 
@@ -21,6 +24,7 @@ config_load nijika
 config_get want vendor easymesh controller
 case "$want" in
 	controller) id=1 ;;
+	agent) id=2 ;;
 	disabled) id=0 ;;
 	*) exit 0 ;;
 esac
@@ -41,7 +45,7 @@ fi
 
 # an agent made the LAN a DHCP client (DHCP_MODE 3): the gateway serves
 # DHCP again
-if [ "$prev" = agent ] && [ "$(mib_get DHCP_MODE)" = 3 ]; then
+if [ "$prev" = agent ] && [ "$want" != agent ] && [ "$(mib_get DHCP_MODE)" = 3 ]; then
 	logger -t rtk-vendor "EasyMesh: LAN back to DHCP server"
 	mib_set DHCP_MODE 2
 	[ "$1" = boot ] || apply_after lan

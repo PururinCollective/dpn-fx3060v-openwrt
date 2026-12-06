@@ -30,7 +30,10 @@ config vendor 'vendor'
 	# EasyMesh role pinned in the stock configuration at every boot:
 	#   controller  this router runs the mesh, satellites pair with it
 	#   disabled    no EasyMesh
-	#   auto        D-Link/TM default, left alone: with no fibre the WPS
+	#   agent       this unit is a mesh node (satellite) of another
+	#               controller, over a LAN cable (wired backhaul) or WiFi:
+	#               LAN DHCP client, no DHCP server - for a spare unit only
+	#   auto       D-Link/TM default, left alone: with no fibre the WPS
 	#               button turns this unit into a mesh node (satellite:
 	#               LAN DHCP client, no DHCP server) - for a spare unit only
 	option easymesh 'controller'

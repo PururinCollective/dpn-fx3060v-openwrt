@@ -230,10 +230,10 @@ def nijika_call(method, args):
         qos_store(args)
         return {'ok': True, 'applied': ['qos'], 'reboot_required': False}
     if method == 'easymesh_get':
-        return {'role': UCI['rtk']['mib'].get('_role', 'controller'), 'pinned': 'controller', 'name': UCI['rtk']['mib'].get('MAP_DEVICE_NAME', ''), 'running': []}
+        return {'role': UCI['rtk']['mib'].get('_role', 'controller'), 'pinned': UCI['rtk']['mib'].get('_role', 'controller'), 'name': UCI['rtk']['mib'].get('MAP_DEVICE_NAME', ''), 'running': []}
     if method == 'easymesh_set':
         UCI['rtk']['mib']['_role'] = args.get('role')
-        return {'ok': True, 'applied': ['wlan'], 'reboot_required': False}
+        return {'ok': True, 'applied': ['wlan', 'lan'] if args.get('role') == 'agent' else ['wlan'], 'reboot_required': False}
     if method == 'easymesh_pair':
         return {'ok': True}
     if method in ('mib_set',):

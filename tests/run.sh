@@ -668,7 +668,7 @@ t_qos() {
 # The D-Link/TM role "auto" turns the unit into a mesh node when the WPS
 # button is pressed without fibre (LAN DHCP client, no DHCP server): the
 # gateway keeps controller/disabled, an earlier agent's DHCP client mode is
-# undone.
+# undone. A satellite pins agent (nijika.vendor.easymesh agent).
 t_easymesh() {
 	echo "easymesh (role pinned: the gateway never turns into a mesh node)"
 	local D="$W/em"
@@ -701,6 +701,9 @@ t_easymesh() {
 		sh -c "[ \"$(pin disabled 1 3 boot)\" = 'rtk-apply easymesh disabled controller 3 norestart;' ]"
 	check "nothing to do when the role matches; auto is left to the stock stack" \
 		sh -c "[ -z \"$(pin controller 1 2 boot)$(pin auto 2 3 boot)\" ]"
+	check "satellite: agent pinned, its LAN DHCP client mode is kept" \
+		sh -c "[ \"$(pin agent 3 2 boot)\" = 'rtk-apply easymesh agent auto 3 norestart;' ] &&
+			[ -z \"$(pin agent 2 3 boot)\" ]"
 }
 
 # ------------------------------------------------- WiFi defaults (first boot)

@@ -136,7 +136,10 @@ PON, OMCI, WAN, WiFi and VoIP from the existing configuration (MIB).
     PIN), and EasyMesh (role, backhaul, pairing). The role is pinned at boot
     (`nijika.vendor.easymesh`, default controller): D-Link/TM's "auto" turns
     the unit into a mesh node when the WPS button is pressed without fibre
-    (LAN DHCP client, no DHCP server), which only suits a spare unit.
+    (LAN DHCP client, no DHCP server), which only suits a spare unit. The
+    agent role makes a spare unit a mesh node of another controller; a LAN
+    cable between a LAN port of each unit is the wired backhaul (EasyMesh
+    over Ethernet, not yet tested on hardware).
   * Services > VoIP: SIP accounts of both phone ports (a tab each), primary
     and backup proxy.
   * Services > UPnP: the stock UPnP page (on/off, the WAN connection it

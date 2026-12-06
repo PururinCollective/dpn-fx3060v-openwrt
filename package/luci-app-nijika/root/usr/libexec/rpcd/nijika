@@ -495,19 +495,23 @@ m_easymesh_get() {
 	json_dump
 }
 
-# {"role": "disabled"|"controller"|"auto", "backhaul": "0"|"1"|"3", "name": ""}
-# The agent role (a mesh satellite: the LAN becomes a DHCP client) makes no
-# sense on the gateway and is not offered; auto is the D-Link/TM default
-# that becomes one without fibre (see /usr/libexec/rtk/easymesh-pin). The
-# choice is also kept in nijika.vendor.easymesh, which boot pins.
+# {"role": "disabled"|"controller"|"agent"|"auto", "backhaul": "0"|"1"|"3",
+#  "name": ""}
+# agent: this unit is a mesh satellite of another controller (wired
+# backhaul over a LAN port, or WiFi); its LAN becomes a DHCP client of the
+# controller's LAN and its DHCP server stops. Not for the router that
+# serves the LAN. auto is the D-Link/TM default that becomes an agent
+# without fibre (see /usr/libexec/rtk/easymesh-pin). The choice is also
+# kept in nijika.vendor.easymesh, which boot pins. From agent to another
+# role the LAN serves DHCP again (DHCP_MODE 2).
 m_easymesh_set() {
 	need_vendor
-	local role backhaul name prev t i
+	local role backhaul name prev t i lan
 	json_load "$1"
 	json_get_var role role
 	json_get_var backhaul backhaul
 	json_get_var name name
-	case "$role" in disabled|controller|auto) ;; *) err "role: disabled, controller or auto" ;; esac
+	case "$role" in disabled|controller|agent|auto) ;; *) err "role: disabled, controller, agent or auto" ;; esac
 	: "${backhaul:=3}"
 	case "$backhaul" in 0|1|3) ;; *) err "backhaul: 0 (5 GHz), 1 (2.4 GHz) or 3 (auto)" ;; esac
 	prev=$(easymesh_role)
@@ -522,10 +526,16 @@ m_easymesh_set() {
 			done
 		done
 	fi
-	( sleep 1; rtk_apply easymesh "$role" "$prev" "$backhaul" ) </dev/null >/dev/null 2>&1 &
+	lan=0
+	if [ "$prev" = agent ] && [ "$role" != agent ] && [ "$(mib_get DHCP_MODE)" = 3 ]; then
+		mib_set DHCP_MODE 2
+		lan=1
+	fi
+	( sleep 1; rtk_apply easymesh "$role" "$prev" "$backhaul"
+	  [ $lan = 1 ] && rtk_apply lan ) </dev/null >/dev/null 2>&1 &
 	json_init
 	json_add_boolean ok 1
-	json_add_apply wlan
+	if [ $lan = 1 ] || [ "$role" = agent ]; then json_add_apply wlan lan; else json_add_apply wlan; fi
 	json_dump
 }
 

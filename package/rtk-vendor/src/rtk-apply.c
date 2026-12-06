@@ -59,6 +59,9 @@ extern void take_qos_effect(void);
 /* EasyMesh (D-Link libmib, as called by boa's formMultiAP) */
 extern int setupMultiAPController(char *role, char *role_prev, char *backhaul_link,
 				  unsigned char *dhcp_mode);
+extern void setupMultiAPAgent(char *role, char *role_prev, char *backhaul_link,
+			      unsigned char *dhcp_mode);
+extern int setupDHCPClient(void);
 extern void setupMultiAP_TMAuto(void);
 extern void setupMultiAPDisabled(void);
 /* librtk (stock), as called by boa's formgponConf / restartOMCIsettings */
@@ -103,8 +106,10 @@ static int usage(void)
 	      "  wlan          restart WiFi (every radio and SSID)\n"
 	      "  wlan-block    LAN <-> WiFi blocking (WLAN_BLOCK_ETH2WIR)\n"
 	      "  easymesh <role> <previous role> <backhaul> [norestart]  EasyMesh role\n"
-	      "                (controller, auto, disabled; backhaul 0 wlan0, 1 wlan1, 3 auto),\n"
-	      "                then a WiFi restart unless norestart (before WiFi starts)\n"
+	      "                (controller, agent, auto, disabled; backhaul 0 wlan0, 1 wlan1,\n"
+	      "                3 auto; the agent takes 3 as wlan0), then a WiFi restart\n"
+	      "                unless norestart (before WiFi starts). agent: the LAN becomes\n"
+	      "                a DHCP client (DHCP_MODE 3), without a DHCP server\n"
 	      "  easymesh-pair EasyMesh pairing (WPS push button of the controller)\n"
 	      "  snooping      IGMP/MLD snooping (MP_MODE)\n"
 	      "  lan-port <n>  LAN port n (0..3) on/off (SW_PORT_TBL.<n>.Enable)\n"
@@ -320,16 +325,31 @@ int main(int argc, char **argv)
 		/* formWlanSetup, formWlEncrypt; same as `wlan_apply restart` */
 		config_WLAN(ACT_RESTART, CONFIG_SSID_ALL);
 	} else if (!strcmp(cmd, "easymesh") && (argc == 5 || (argc == 6 && !strcmp(argv[5], "norestart")))) {
-		/* formMultiAP (stock V1.1.2 boa 0x44791c), Apply: role, then
-		 * config_WLAN and the commit. The DHCP mode stays the server's:
-		 * the agent role is not offered on the gateway. The role setups
-		 * only write the configuration, so before the stock WiFi starts
-		 * (norestart) the commit is enough. */
+		/* formMultiAP (stock V1.1.2 boa 0x44791c), Apply: role, the LAN
+		 * DHCP mode the role asks for, then config_WLAN and the commit.
+		 * The role setups only write the configuration, so before the
+		 * stock WiFi starts (norestart) the commit is enough: the boot
+		 * starts the LAN in the committed DHCP mode.
+		 * agent (a mesh satellite): setupMultiAPAgent sets DHCP_MODE 3
+		 * (LAN DHCP client); at runtime the LAN client starts and the
+		 * DHCP server stops, as formMultiAP does on a DHCP mode change.
+		 * Its backhaul radio is 0 (wlan0) or 1 (wlan1): auto (3) is a
+		 * controller value and selects wlan0. Over a LAN cable the
+		 * stock map_agent finds the controller on the Ethernet port
+		 * and does not use the radio backhaul. */
 		unsigned char dhcp[4] = { 2, 0, 0, 0 };
 
-		if (!strcmp(argv[2], "controller"))
+		if (!strcmp(argv[2], "controller")) {
 			setupMultiAPController(argv[2], argv[3], argv[4], dhcp);
-		else if (!strcmp(argv[2], "auto"))
+		} else if (!strcmp(argv[2], "agent")) {
+			char bh[2] = { argv[4][0] == '1' ? '1' : '0', 0 };
+
+			setupMultiAPAgent(argv[2], argv[3], bh, dhcp);
+			if (argc == 5) {
+				setupDHCPClient();
+				restart_dhcp();
+			}
+		} else if (!strcmp(argv[2], "auto"))
 			setupMultiAP_TMAuto();
 		else if (!strcmp(argv[2], "disabled"))
 			setupMultiAPDisabled();
