@@ -40,9 +40,11 @@ THEME = os.environ.get('LUCI_THEME', 'footstrap')
 CACHE = os.path.join(tempfile.gettempdir(), 'nijika-luci-mock')
 HTDOCS = [CACHE] + sorted(os.path.join(TOP, 'package', p, 'htdocs') for p in os.listdir(os.path.join(TOP, 'package'))
                           if os.path.isdir(os.path.join(TOP, 'package', p, 'htdocs')))
-VIEWS = ['status', 'quicksetup', 'wan', 'lan', 'wlan', 'portfw', 'dmz', 'qos', 'voip', 'upnp', 'ddns', 'dns', 'wireguard', 'gpon', 'provision', 'identity', 'mib', 'firmware', 'settings']
+VIEWS = ['status', 'quicksetup', 'wan', 'lan', 'dhcpstatic', 'wlan', 'portfw', 'dmz', 'qos', 'voip', 'upnp', 'ddns', 'dns', 'wireguard', 'gpon', 'provision', 'identity', 'mib', 'firmware', 'settings']
 OVERVIEW_DROPPED = ('29_ports.js', '30_network.js', '40_dhcp.js', '50_dsl.js', '60_wifi.js')   # scripts/assemble.sh
 BOOT = time.time()
+MACBASE = [{'macAddr': '00d059c61243', 'ipAddr': '192.168.0.100', 'Enabled': '1', 'InstanceNum': '1'},
+           {'macAddr': '021122334455', 'ipAddr': '192.168.0.101', 'Enabled': '0', 'InstanceNum': '2'}]
 
 
 def me(cls, name, insts):
@@ -224,6 +226,13 @@ def nijika_call(method, args):
              'enable': '1', 'remotehost': '0.0.0.0', 'externalportStart': '3074', 'externalportEnd': '3074', 'Dynamic': '1'}]}}
     if method == 'portfw_set':
         return {'ok': len(args.get('rules', [])), 'applied': ['portfw'], 'reboot_required': False}
+    if method == 'macbase_get':
+        return {'max': 8, 'mode': '2', 'lan_ip': '192.168.0.1', 'pool_start': '192.168.0.2', 'pool_end': '192.168.0.252',
+                'chain': {'table': 'MAC_BASE_DHCP_TBL', 'num': len(MACBASE), 'records': MACBASE}}
+    if method == 'macbase_set':
+        MACBASE[:] = [{'macAddr': l['mac'], 'ipAddr': l['ip'], 'Enabled': str(l['enable']),
+                       'InstanceNum': str(l.get('inst') or i + 1)} for i, l in enumerate(args.get('leases', []))]
+        return {'ok': len(MACBASE), 'applied': ['dhcp'], 'reboot_required': False}
     if method == 'qos_get':
         return QOS
     if method == 'qos_set':
@@ -404,6 +413,9 @@ def ubus(obj, method, args):
                     'root': {'total': 40960, 'free': 36864, 'used': 4096, 'avail': 36864}, 'tmp': {'total': 262144, 'free': 259072, 'used': 3072, 'avail': 259072}}]
     if obj == 'file' and method == 'list':
         return [0, {'entries': www_list(args.get('path', ''))}]
+    if obj == 'luci-rpc' and method == 'getHostHints':
+        return [0, {'A4:83:E7:10:20:30': {'name': 'laptop', 'ipaddrs': ['192.168.0.23']},
+                    '3C:22:FB:40:50:60': {'ipaddrs': ['192.168.0.42']}}]
     if obj == 'luci-rpc' and method == 'getNetworkDevices':
         # byte counters of 42 and 3 Mbit/s on ppp0
         up = time.time() - BOOT

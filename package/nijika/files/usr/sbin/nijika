@@ -267,10 +267,10 @@ nijika_apply() {
 			else
 				rtk_apply wan
 			fi ;;
-		firewall|lan|wlan|voip) rtk_apply "$1" ;;
+		firewall|lan|dhcp|wlan|voip) rtk_apply "$1" ;;
 		gpon) rtk_apply gpon-omci ;;
 		*)
-			echo "usage: nijika apply wan [n]|firewall|lan|wlan|voip|gpon"
+			echo "usage: nijika apply wan [n]|firewall|lan|dhcp|wlan|voip|gpon"
 			echo "Makes the running stock stack follow the stock configuration, like the"
 			echo "stock GUI's Apply (Quick Setup, the MIB editor and 'nijika uci' do it"
 			echo "after writing). wan/gpon interrupt the Internet connection briefly."
@@ -764,7 +764,7 @@ System
   uci [sync|diff]                 /etc/config/rtk = stock config as UCI:
                                   uci get rtk.mib.LAN_IP_ADDR,
                                   uci set ...; uci commit rtk; reload_config
-  apply wan [n]|firewall|lan|wlan|voip|gpon
+  apply wan [n]|firewall|lan|dhcp|wlan|voip|gpon
                                   Apply the stock config to the running stack
                                   (like the stock GUI's Apply)
   boa [hidden|lan]                Stock D-Link GUI on :8080: router-only or LAN

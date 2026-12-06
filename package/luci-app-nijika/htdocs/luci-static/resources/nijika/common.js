@@ -231,6 +231,9 @@ return baseclass.extend({
 	callEasymeshPair: rpc.declare({ object: 'nijika', method: 'easymesh_pair' }),
 	callPortfwGet: rpc.declare({ object: 'nijika', method: 'portfw_get' }),
 	callPortfwSet: rpc.declare({ object: 'nijika', method: 'portfw_set', params: [ 'enable', 'rules' ] }),
+	callMacbaseGet: rpc.declare({ object: 'nijika', method: 'macbase_get' }),
+	callMacbaseSet: rpc.declare({ object: 'nijika', method: 'macbase_set', params: [ 'leases' ] }),
+	callHostHints: rpc.declare({ object: 'luci-rpc', method: 'getHostHints', expect: { '': {} } }),
 	callQosGet: rpc.declare({ object: 'nijika', method: 'qos_get' }),
 	callQosSet: rpc.declare({ object: 'nijika', method: 'qos_set', params: [ 'mib', 'queues', 'dqueues', 'rules', 'tc' ] }),
 	callWanStatus: rpc.declare({ object: 'nijika', method: 'wan_status', expect: { wans: [] } }),
@@ -351,7 +354,7 @@ return baseclass.extend({
 	 * reboot_required: something else is only read at boot. */
 	applyText: function(res, what) {
 		var names = {
-			firewall: _('firewall'), lan: _('LAN'), wlan: _('WiFi'), loid: _('PON registration'),
+			firewall: _('firewall'), lan: _('LAN'), dhcp: _('DHCP server'), wlan: _('WiFi'), loid: _('PON registration'),
 			ploam: _('PON registration'), omci: _('PON registration'), voip: _('VoIP'),
 			snooping: _('IGMP snooping'), wlanblock: _('LAN/WiFi blocking'), portfw: _('port forwarding'), qos: _('QoS'),
 			upnp: _('UPnP')

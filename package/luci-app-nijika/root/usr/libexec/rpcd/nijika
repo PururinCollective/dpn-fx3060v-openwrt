@@ -654,14 +654,92 @@ m_portfw_set() {
 	json_dump
 }
 
+# --- DHCP static leases (stock Services > DHCP > MAC-Based Assignment,
+# formmacBase, MAC_BASE_DHCP_TBL) --------------------------------------------
+
+# {"max", "mode" (DHCP_MODE), "lan_ip", "pool_start", "pool_end", "chain":
+#  {"num", "records": [{"macAddr" (12 hex digits), "ipAddr", "Enabled",
+#  "InstanceNum"}]}}
+m_macbase_get() {
+	need_vendor
+	local max
+	max=$(chain_max MAC_BASE_DHCP_TBL)
+	printf '{"max":%d,"mode":"%s","lan_ip":"%s","pool_start":"%s","pool_end":"%s","chain":' \
+		"${max:-0}" "$(mib_get DHCP_MODE | tr -cd '0-9')" "$(mib_get LAN_IP_ADDR | tr -cd '0-9.')" \
+		"$(mib_get LAN_DHCP_POOL_START | tr -cd '0-9.')" "$(mib_get LAN_DHCP_POOL_END | tr -cd '0-9.')"
+	rtk /bin/mib get MAC_BASE_DHCP_TBL 2>/dev/null | awk -v table=MAC_BASE_DHCP_TBL -f "$NIJIKA_LIB/chain.awk" | tr -d '\n'
+	printf '}\n'
+}
+
+ip4_num() { # dotted quad -> number
+	local IFS=.
+	set -- $1
+	echo $(( ($1 << 24) + ($2 << 16) + ($3 << 8) + $4 ))
+}
+
+# {"leases": [{"enable", "mac", "ip", "inst" (InstanceNum of a kept record,
+#  0 = new)}]}
+# Replaces the table. Checked like formmacBase: a unicast MAC address, an
+# address in the DHCP pool (the stock setupDhcpd deletes a record outside
+# the pool) other than the LAN address, no MAC address or IP address twice.
+# Then `mib commit cs now` and restart_dhcp (rtk-apply dhcp).
+m_macbase_set() {
+	need_vendor
+	local n i r_en r_mac r_ip r_inst lo hi lan v max inst=0 seen=" " vals="$NIJIKA_RUNDIR/macbase.$$" ok=0
+	json_load "$1"
+	json_select leases || err "leases missing"
+	json_get_keys n
+	lo=$(mib_get LAN_DHCP_POOL_START) hi=$(mib_get LAN_DHCP_POOL_END) lan=$(mib_get LAN_IP_ADDR)
+	is_ip4 "$lo" && is_ip4 "$hi" || err "the DHCP pool is not set"
+	lo=$(ip4_num "$lo") hi=$(ip4_num "$hi")
+	max=$(chain_max MAC_BASE_DHCP_TBL)
+	set -- $n
+	[ -z "$max" ] || [ $# -le "$max" ] || err "the stock table holds $max entries"
+	# InstanceNum: kept for a record that stays, the highest + 1 for a new one
+	for i in $n; do
+		json_select "$i"; json_get_var r_inst inst; json_select ..
+		case "$r_inst" in ''|*[!0-9]*) ;; *) [ "$r_inst" -le "$inst" ] || inst=$r_inst ;; esac
+	done
+	mkdir -p "$NIJIKA_RUNDIR"
+	: > "$vals"
+	for i in $n; do
+		json_select "$i"
+		json_get_var r_en enable; json_get_var r_mac mac; json_get_var r_ip ip; json_get_var r_inst inst
+		json_select ..
+		r_mac=$(printf '%s' "$r_mac" | tr -d ':.-' | tr 'A-F' 'a-f')
+		echo "$r_mac" | grep -qE '^[0-9a-f]{12}$' || { rm -f "$vals"; err "entry $i: Invalid MAC address."; }
+		case "$r_mac" in
+			000000000000|ffffffffffff|?[13579bdf]*) rm -f "$vals"; err "entry $i: Invalid MAC address." ;;
+		esac
+		is_ip4 "$r_ip" || { rm -f "$vals"; err "entry $i: Invalid IP address."; }
+		v=$(ip4_num "$r_ip")
+		[ "$v" -ge "$lo" ] && [ "$v" -le "$hi" ] || { rm -f "$vals"; err "entry $i: Invalid IP Address. It should be in IP pool range."; }
+		[ "$r_ip" != "$lan" ] || { rm -f "$vals"; err "entry $i: The static IP settings and lan IP is the same!"; }
+		case "$seen" in *" $r_mac "*|*" $r_ip "*) rm -f "$vals"; err "entry $i: This static ip configuration already exists!" ;; esac
+		seen="$seen$r_mac $r_ip "
+		case "$r_en" in 1|true) r_en=1 ;; *) r_en=0 ;; esac
+		case "$r_inst" in ''|0|*[!0-9]*) inst=$((inst + 1)); r_inst=$inst ;; esac
+		printf '%s\n' "macAddr=$r_mac" "ipAddr=$r_ip" "Enabled=$r_en" "InstanceNum=$r_inst" "--" >> "$vals"
+		ok=$((ok + 1))
+	done
+	chain_rewrite MAC_BASE_DHCP_TBL "$vals" || { rm -f "$vals"; err "the stock table is full or refused an entry"; }
+	rm -f "$vals"
+	rtk /bin/mib commit cs now >/dev/null 2>&1
+	apply_detached dhcp
+	json_init
+	json_add_int ok "$ok"
+	json_add_apply dhcp
+	json_dump
+}
+
 # --- QoS (stock Advance > Upstream / Downstream QoS Policy, QoS -------------
 # Classification, Traffic Shaping; /usr/lib/nijika/qos.sh)
 
 QOS_TABLES="IP_QOS_QUEUE_TBL IP_QOS_DOWNSTREAM_QUEUE_TBL IP_QOS_TBL IP_QOS_TC_TBL"
 
-# qos_flash_set KEY VALUE...: one stock `flash set`; it exits 0 even for a
+# flash_set_checked KEY VALUE...: one stock `flash set`; it exits 0 even for a
 # key it refuses, but prints "set KEY=VALUE" for each one it took
-qos_flash_set() {
+flash_set_checked() {
 	[ "$(rtk /bin/flash set "$@" 2>/dev/null | grep -c '^set ')" = $(($# / 2)) ]
 }
 
@@ -690,10 +768,10 @@ m_qos_get() {
 	printf '}\n'
 }
 
-# qos_chain_rewrite TABLE FILE: the records of TABLE become the ones in FILE
+# chain_rewrite TABLE FILE: the records of TABLE become the ones in FILE
 # ("Field=value" lines, "--" after each record), with the stock `flash
-# del/add/set` (TM build: through configd)
-qos_chain_rewrite() {
+# del/add/set` (TM build: through configd). Also used for MAC_BASE_DHCP_TBL.
+chain_rewrite() {
 	local t="$1" num idx rec="" kv
 	rtk /bin/mib commit cs now >/dev/null 2>&1
 	num=$(rtk /bin/flash get "$t.NUM" 2>/dev/null | sed -n 's/.*NUM=//p')
@@ -716,7 +794,7 @@ qos_chain_rewrite() {
 		done <<EOF
 $rec
 EOF
-		qos_flash_set "$@" || return 1
+		flash_set_checked "$@" || return 1
 		rec=""
 	done < "$2"
 }
@@ -811,14 +889,14 @@ m_qos_set() {
 
 	apply_before qos
 	# shellcheck disable=SC2086 # key value pairs
-	[ -z "$sets" ] || qos_flash_set $sets || { rm -rf "$dir"; err "writing the QoS settings failed"; }
+	[ -z "$sets" ] || flash_set_checked $sets || { rm -rf "$dir"; err "writing the QoS settings failed"; }
 	if [ -s "$dir/queues" ]; then
 		set --
 		while IFS= read -r v; do set -- "$@" "${v%%=*}" "${v#*=}"; done < "$dir/queues"
-		qos_flash_set "$@" || { rm -rf "$dir"; err "writing the queue settings failed"; }
+		flash_set_checked "$@" || { rm -rf "$dir"; err "writing the queue settings failed"; }
 	fi
-	[ ! -f "$dir/rules" ] || qos_chain_rewrite IP_QOS_TBL "$dir/rules" || { rm -rf "$dir"; err "the stock classification table is full or refused a rule"; }
-	[ ! -f "$dir/tc" ] || qos_chain_rewrite IP_QOS_TC_TBL "$dir/tc" || { rm -rf "$dir"; err "the stock traffic control table is full or refused a rule"; }
+	[ ! -f "$dir/rules" ] || chain_rewrite IP_QOS_TBL "$dir/rules" || { rm -rf "$dir"; err "the stock classification table is full or refused a rule"; }
+	[ ! -f "$dir/tc" ] || chain_rewrite IP_QOS_TC_TBL "$dir/tc" || { rm -rf "$dir"; err "the stock traffic control table is full or refused a rule"; }
 	rm -rf "$dir"
 	rtk /bin/mib commit cs now >/dev/null 2>&1
 	apply_detached qos
@@ -1160,6 +1238,8 @@ case "$1" in
 	"easymesh_pair": {},
 	"portfw_get": {},
 	"portfw_set": { "enable": false, "rules": [] },
+	"macbase_get": {},
+	"macbase_set": { "leases": [] },
 	"qos_get": {},
 	"qos_set": { "mib": {}, "queues": [], "dqueues": [], "rules": [], "tc": [] },
 	"wan_status": {},
@@ -1202,6 +1282,8 @@ EOF
 			easymesh_pair) m_easymesh_pair ;;
 			portfw_get) m_portfw_get ;;
 			portfw_set) m_portfw_set "$input" ;;
+			macbase_get) m_macbase_get ;;
+			macbase_set) m_macbase_set "$input" ;;
 			qos_get) m_qos_get ;;
 			qos_set) m_qos_set "$input" ;;
 			wan_status) m_wan_status ;;

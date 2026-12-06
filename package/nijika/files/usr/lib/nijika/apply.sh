@@ -22,6 +22,8 @@
 #                                         formUpstreamQosPolicy, formDownstreamQosPolicy,
 #                                         formQosRule, formQosTraffictl
 #   lan       LAN address, DHCP server    formTcpipLanSetup, formDhcpd
+#   dhcp      DHCP static leases          formmacBase (left out with lan,
+#             (MAC_BASE_DHCP_TBL)         which restarts the DHCP server too)
 #   snooping  IGMP/MLD snooping (MP_MODE) formTcpipLanSetup
 #   wlanblock LAN <-> WiFi blocking       formTcpipLanSetup
 #   upnp      UPnP daemon, its WAN        formUpnp
@@ -69,6 +71,8 @@ apply_area() {
 			echo qos ;;
 		LAN_IP_ADDR|LAN_SUBNET|LAN_IP_ADDR2|LAN_SUBNET2|LAN_ENABLE_IP2|LAN_DHCP*|DHCP_MODE|DHCPS_*|DHCP_SUBNET_MASK)
 			echo lan ;;
+		MAC_BASE_DHCP_TBL*)
+			echo dhcp ;;
 		WLAN_*|WLAN1_*|WSC_*|SSID|CHANNEL|AUTO_CHANNEL*|HIDDEN_SSID|BEACON_INTERVAL|DTIM_PERIOD|WIFI_STA_CONTROL|MAP_*)
 			echo wlan ;;
 		LOID|LOID_PASSWD)
@@ -88,7 +92,8 @@ apply_areas() {
 	while IFS= read -r k; do apply_area "$k"; done | awk '
 		{ seen[$0] = 1 }
 		END {
-			n = split("firewall portfw qos lan snooping wlanblock upnp wlan loid ploam omci voip reboot", order, " ")
+			if ("lan" in seen) delete seen["dhcp"]
+			n = split("firewall portfw qos lan dhcp snooping wlanblock upnp wlan loid ploam omci voip reboot", order, " ")
 			for (a in seen) if (a ~ /^wanmode:/) out = out " " a
 			for (a in seen) if (a ~ /^wan:/) out = out " " a
 			for (a in seen) if (a ~ /^port:/) out = out " " a
@@ -124,7 +129,7 @@ apply_after() {
 			port:*) rtk_apply lan-port "${a#port:}" ;;
 			snooping) rtk_apply snooping ;;
 			wlanblock) rtk_apply wlan-block ;;
-			firewall|portfw|qos|lan|upnp|wlan|voip) rtk_apply "$a" ;;
+			firewall|portfw|qos|lan|dhcp|upnp|wlan|voip) rtk_apply "$a" ;;
 			loid)
 				loid=$(mib_get LOID) pw=$(mib_get LOID_PASSWD)
 				logger -t rtk-apply "omcicli set loid"

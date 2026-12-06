@@ -29,6 +29,7 @@ about:
 | Firewall > IPv4/IPv6 Port Filtering (SPI switches, rules), DMZ | `formFilter` (0x45ea34), `formFilterV6` (0x43d694), `formDMZ` | `restart_IPFilter_DMZ_MACFilter()`: rebuilds `ipfilter`, `dmz`, the MAC filter, calls `restart_IPV6Filter()`, flushes the hardware flow cache |
 | LAN Interface Settings | `formTcpipLanSetup` (0x45b004) | `restart_lanip()` (after the reply, from boa's main loop), plus per field `restart_ethernet(port)`, `setup_wlan_block()`, `rtk_multicast_snooping()`, `restart_upnp()`, `restartLanV6Server()` |
 | DHCP server | `formDhcpServer` -> `formDhcpd` | `restart_lanip()` when the address changed, `restart_dhcp()` |
+| Services > DHCP > MAC-Based Assignment (`macIptbl.asp`) | `formmacBase` | `mib_chain_add` / `_update` / `_delete` on `MAC_BASE_DHCP_TBL`, `restart_dhcp()` (SDK `form_src_generic/fmmacbase.c`; the D-Link handler not disassembled) |
 | PON WAN, edit | `formWanEth` -> `formEth` (0x46e3f8) | `deleteConnection(CONFIGONE, &old)`, `mib_chain_update`, `restartWAN(CONFIGONE, &new)`, `reSync_reStartVoIP()` |
 | PON WAN, delete | `formEth`, `formStatus` | `deleteConnection(CONFIGONE, &e)`, `mib_chain_delete`, `restartWAN(CONFIGONE, NULL)` |
 | IPv6 on/off | `formIPv6EnableDisable` (0x43a840) | `deleteConnection(CONFIGALL, NULL)`, `restartWAN(CONFIGALL, NULL)` |
@@ -61,6 +62,7 @@ queue, no initialisation needed.
 |---|---|
 | `firewall` | `restart_IPFilter_DMZ_MACFilter()` |
 | `lan` | `restart_lanip()`, `restart_dhcp()` |
+| `dhcp` | formmacBase after its chain writes: `restart_dhcp()` |
 | `wan-down <n>` | `deleteConnection(CONFIGONE, &ATM_VC_TBL[n])` |
 | `wan-up <n>` | `restartWAN(CONFIGONE, &ATM_VC_TBL[n])`, `reSync_reStartVoIP()` |
 | `wan-mode <n>` | the connection mode of record n changed (stock formEth, edit): `resolveServiceDependency(n)` while the record has its old interface index, a PPP unit for PPPoE (lowest free, the old one if still free) or none (`0xff`), then `rtk_layer2bridging_update_wan_interface_mib_table(2, old, new)`, `updatePortForwarding(old, new)`, `updateRoutingTable(old, new)`, `rtk_tr181_update_wan_interface_entry_list(2, &old, &new)`, `mib_chain_update`, `Commit()`. Unlike the stock form the VC slot (and the name `PON_<n>`, the MAC) stays. Needs the V1.1.2 record layout (0x3c4 bytes, `cmode` at 0x15). |
@@ -114,6 +116,7 @@ set`, `isp`, `ploam`, `loid`) use it.
 | `PORT_FW_ENABLE`, `PORT_FW_TBL` | `portfw` | | `portfw` |
 | `ENABLE_QOS`, `QOS_POLICY`, `TOTAL_BANDWIDTH`, `TOTAL_BANDWIDTH_LIMIT`, `ENABLE_DSCP_MARK`, `ENABLE_1P`, their `DOWNSTREAM` twins, the `IP_QOS_*` tables | `qos` | `qos-stop` | `qos` |
 | `LAN_IP_ADDR`, `LAN_SUBNET`, `LAN_*2`, `LAN_DHCP*`, `DHCP_MODE`, `DHCPS_*` | `lan` | | `lan` |
+| `MAC_BASE_DHCP_TBL` (left out when a `lan` key changes too: `lan` restarts the DHCP server) | `dhcp` | | `dhcp` |
 | `UPNP`, `UPNP_EXT_ITF` | `upnp` | | `upnp` |
 | `WLAN_*`, `WLAN1_*`, `WSC_*`, `SSID` | `wlan` | | `wlan` |
 | `LOID`, `LOID_PASSWD` | `loid` | | `omcicli set loid`, then `gpon-omci` last |
@@ -122,7 +125,7 @@ set`, `isp`, `ploam`, `loid`) use it.
 | VoIP (`voipflashcmd set`, Quick Setup) | `voip` | | `voip` |
 | anything else (`GPON_SN`, OMCI identity, ...) | `reboot` | | read when the stock services start |
 
-Order after writing: WAN records, firewall, port forwarding, QoS, LAN, WiFi, LOID, PLOAM, OMCI restart, VoIP.
+Order after writing: WAN records, firewall, port forwarding, QoS, LAN, DHCP static leases, WiFi, LOID, PLOAM, OMCI restart, VoIP.
 LuCI replies first and applies a second later, so a WiFi or WAN restart can
 not outlast the call. `nijika.vendor.live_apply=0` turns all of it off.
 
@@ -130,7 +133,7 @@ Changing PON or WAN settings drops the Internet connection for a moment,
 changing the LAN address drops the browser's connection: the same as with
 the stock GUI.
 
-`nijika apply wan [n]|firewall|lan|wlan|voip|gpon` runs a step by hand.
+`nijika apply wan [n]|firewall|lan|dhcp|wlan|voip|gpon` runs a step by hand.
 
 ## Reboot
 
@@ -269,6 +272,29 @@ UPnP mappings show. rpcd `portfw_set` rewrites the static rules with `flash
 del/add/set` (TM build: through configd; it counts and finds the records
 there too, the committed copy can be short of UPnP's), runs `mib commit cs
 now` and `rtk-apply portfw`.
+
+## DHCP static leases (formmacBase, MAC_BASE_DHCP_TBL)
+
+The stock page is the MAC-Based Assignment window of Services > DHCP
+(`macIptbl.asp`, the same fields in A1 V1.1.2 and B1 V2.0.6). Record fields
+(`flash get MAC_BASE_DHCP_TBL`): `macAddr` (`BYTE6_T`: 12 hex digits, lower
+case on output, no separators on input), `ipAddr`, `Enabled`, `InstanceNum`
+(TR-069 instance, the highest + 1 for a new record). Table size: libmib's
+(`flash all`, MIB Chain Information; SDK `MAX_MAC_BASE_DHCP_NUM` 8).
+
+The stock form refuses an invalid or multicast MAC address, an address
+outside `LAN_DHCP_POOL_START`-`LAN_DHCP_POOL_END` ("Invalid IP Address. It
+should be in IP pool range."), the LAN address ("The static IP settings and
+lan IP is the same!") and a MAC address or IP address already in the table
+("This static ip configuration already exists!"). `restart_dhcp()` writes
+the enabled records to `/var/dhcpdMacBase.txt` for the DHCP server; while
+doing so `setupDhcpd` **deletes** each record outside the current pool, so
+a smaller pool drops the static leases outside it.
+
+rpcd `macbase_get` reads the table from configd (`mib get`) with the pool,
+the LAN address and `DHCP_MODE`. rpcd `macbase_set` checks every entry as
+the stock form does, rewrites the table with `flash del/add/set`, runs `mib
+commit cs now` and `rtk-apply dhcp`.
 
 ## Factory reset (formReboot, the reset button)
 

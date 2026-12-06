@@ -73,6 +73,18 @@
 		}
 	},
 
+	"admin/network/dhcpstatic": {
+		"title": "DHCP Static Lease",
+		"order": 25,
+		"action": {
+			"type": "view",
+			"path": "nijika/dhcpstatic"
+		},
+		"depends": {
+			"acl": [ "luci-app-nijika" ]
+		}
+	},
+
 	"admin/network/wlan": {
 		"title": "Wireless",
 		"order": 30,

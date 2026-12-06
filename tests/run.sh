@@ -6,7 +6,7 @@
 #   tests/run.sh                 every group
 #   tests/run.sh parsers fwu     some groups
 #
-# Groups: syntax json lint origin banks parsers wrapper ucimirror spi lanmgmt apply qos easymesh wifi ddns wireguard announce kmod helpers stockshell bootenv fwu banner theme
+# Groups: syntax json lint origin banks parsers wrapper ucimirror spi lanmgmt apply qos dhcpstatic easymesh wifi ddns wireguard announce kmod helpers stockshell bootenv fwu banner theme
 # Needs busybox (the router's shell and awk) and python3 (JSON checks).
 # `fwu` needs a factory image in bin/ (./build.sh). Fixtures in
 # tests/fixtures/ are real A1 captures (tools/probe.sh, tools/omci-capture.sh)
@@ -581,6 +581,8 @@ t_apply() {
 	check "port forwarding keys: portfw, after the firewall (DMZ)" sh -c "[ \"$(areas PORT_FW_TBL.0.IP DMZ_IP PORT_FW_ENABLE)\" = 'firewall portfw' ]"
 	check "QoS keys and tables: qos, after port forwarding, before the LAN" sh -c "[ \"$(areas ENABLE_QOS IP_QOS_TBL.0.Name LAN_IP_ADDR PORT_FW_ENABLE QOS_DOWNSTREAM_POLICY TOTAL_DOWNSTREAM_BANDWIDTH IP_QOS_TC_TBL.1.rate)\" = 'portfw qos lan' ]"
 	check "qos as the stock QoS forms: stopIPQ before the write, take_qos_effect after" sh -c "[ \"$(run 1 "apply_before qos; echo WRITE >> '$D/calls'; apply_after qos")\" = '/bin/rtk-apply qos-stop;WRITE;/bin/rtk-apply qos;rc=0;' ]"
+	check "DHCP static lease table: dhcp after the LAN keys, left out with them (lan restarts the DHCP server)" sh -c "[ \"$(areas MAC_BASE_DHCP_TBL.0.ipAddr SSID)|$(areas MAC_BASE_DHCP_TBL.1.macAddr LAN_DHCP_POOL_END)\" = 'dhcp wlan|lan' ]"
+	check "dhcp as formmacBase: restart_dhcp after the write" sh -c "[ \"$(run 1 "apply_before dhcp; echo WRITE >> '$D/calls'; apply_after dhcp")\" = 'WRITE;/bin/rtk-apply dhcp;rc=0;' ]"
 	check "UPnP keys: upnp, after the LAN, before WiFi" sh -c "[ \"$(areas UPNP_EXT_ITF SSID UPNP LAN_IP_ADDR)\" = 'lan upnp wlan' ]"
 	check "upnp as formUpnp: restart_upnp after the write, nothing before" sh -c "[ \"$(run 1 "apply_before upnp; echo WRITE >> '$D/calls'; apply_after upnp")\" = 'WRITE;/bin/rtk-apply upnp;rc=0;' ]"
 	check "WAN mode change: wan-mode before the record comes up" sh -c "[ \"$(areas ATM_VC_TBL.1.ChannelMode ATM_VC_TBL.1.vid ATM_VC_TBL.0.MTU)\" = 'wanmode:1 wan:0 wan:1' ]"
@@ -661,6 +663,74 @@ t_qos() {
 		"d['admin/network/qos']['action']['path'] == 'nijika/qos' and d['admin/network/qos']['order'] > d['admin/network/dmz']['order']"
 	pyjson "ACL: qos_get to read, qos_set to write" "$TOP/package/luci-app-nijika/root/usr/share/rpcd/acl.d/luci-app-nijika.json" \
 		"'qos_get' in d['luci-app-nijika']['read']['ubus']['nijika'] and 'qos_set' in d['luci-app-nijika']['write']['ubus']['nijika']"
+}
+
+# ------------------------------------------------------------ dhcpstatic
+
+# Network > DHCP Static Lease: rpcd macbase_set (stock MAC-Based Assignment,
+# formmacBase, MAC_BASE_DHCP_TBL; docs/BOA.md) under the router's busybox and
+# jshn, the vendor stack stubbed
+t_dhcpstatic() {
+	echo "dhcpstatic (DHCP static leases: MAC_BASE_DHCP_TBL, as formmacBase)"
+	local D="$W/dhcpstatic" R="$TOP/build/stage"
+	is() { [ "$1" = "$2" ] || { echo "got: $1"; return 1; }; }
+	mkdir -p "$D/run"
+	pyjson "menu: Network > DHCP Static Lease after the LAN" "$TOP/package/luci-app-nijika/root/usr/share/luci/menu.d/luci-app-nijika.json" \
+		"d['admin/network/dhcpstatic']['action']['path'] == 'nijika/dhcpstatic' and d['admin/network/lan']['order'] < d['admin/network/dhcpstatic']['order'] < d['admin/network/wlan']['order']"
+	pyjson "ACL: macbase_get to read, macbase_set to write" "$TOP/package/luci-app-nijika/root/usr/share/rpcd/acl.d/luci-app-nijika.json" \
+		"'macbase_get' in d['luci-app-nijika']['read']['ubus']['nijika'] and 'macbase_set' in d['luci-app-nijika']['write']['ubus']['nijika']"
+	if ! command -v qemu-aarch64-static >/dev/null || [ ! -f "$R/usr/share/libubox/jshn.sh" ] || [ ! -x "$R/usr/bin/jshn" ]; then
+		skp "macbase_set" "no qemu-aarch64-static or build/stage"
+		return
+	fi
+	# the methods without the dispatcher; the stock flash keeps NUM in a file
+	sed -e '/^case "\$1" in$/,$d' -e "s|^\. /usr/share/libubox/jshn.sh|. '$R/usr/share/libubox/jshn.sh'|" \
+		-e 's|^\. /usr/lib/nijika/.*||' "$TOP/package/luci-app-nijika/root/usr/libexec/rpcd/nijika" > "$D/rpcd.sh"
+	cat > "$D/env.sh" <<STUB
+NIJIKA_RUNDIR='$D/run'
+NIJIKA_LIB='$LIB'
+vendor_up() { :; }
+mib_get() { case "\$1" in LAN_DHCP_POOL_START) echo 192.168.0.2 ;; LAN_DHCP_POOL_END) echo 192.168.0.252 ;; LAN_IP_ADDR) echo 192.168.0.10 ;; esac; }
+apply_detached() { echo "apply \$*" >> '$D/calls'; }
+apply_enabled() { :; }
+rtk() {
+	local n; n=\$(cat '$D/num')
+	case "\$*" in
+		'/bin/flash all') printf '  77 MAC_BASE_DHCP_TBL   16   2   8\n' ;;
+		'/bin/flash get MAC_BASE_DHCP_TBL.NUM') echo "MAC_BASE_DHCP_TBL.NUM=\$n" ;;
+		'/bin/flash del MAC_BASE_DHCP_TBL') echo \$((n - 1)) > '$D/num'; echo del >> '$D/calls' ;;
+		'/bin/flash add MAC_BASE_DHCP_TBL') echo \$((n + 1)) > '$D/num'; echo "NUM=\$((n + 1))" ;;
+		'/bin/flash set '*) shift 2; while [ \$# -gt 1 ]; do echo "set \$1=\$2"; echo "\${1#MAC_BASE_DHCP_TBL.}=\$2" >> '$D/calls'; shift 2; done ;;
+	esac
+}
+STUB
+	mb() { # leases JSON -> reply|table writes (one line)
+		echo 2 > "$D/num"; : > "$D/calls"
+		QEMU_LD_PREFIX="$R" PATH="$R/usr/bin:$PATH" qemu-aarch64-static -L "$R" "$R/bin/busybox" sh -c \
+			". '$D/rpcd.sh'; . '$D/env.sh'; m_macbase_set '{\"leases\":[$1]}'" 2>/dev/null | tr -d '\n'
+		printf '|'
+		tr '\n' ';' < "$D/calls"
+	}
+	check "macbase_set: table replaced, MAC as 12 hex digits, InstanceNum kept / highest + 1, DHCP restart" is \
+		"$(mb '{"enable":1,"mac":"00d059c61243","ip":"192.168.0.100","inst":3},{"enable":0,"mac":"A4:83:E7:10:20:30","ip":"192.168.0.23","inst":0}')" \
+		'{ "ok": 2, "applied": [ "dhcp" ], "reboot_required": false }|del;del;0.macAddr=00d059c61243;0.ipAddr=192.168.0.100;0.Enabled=1;0.InstanceNum=3;1.macAddr=a483e7102030;1.ipAddr=192.168.0.23;1.Enabled=0;1.InstanceNum=4;apply dhcp;'
+	check "macbase_set: an address outside the DHCP pool is refused (stock message), nothing written" is \
+		"$(mb '{"enable":1,"mac":"00d059c61243","ip":"192.168.1.5"}')" \
+		'{ "error": "entry 1: Invalid IP Address. It should be in IP pool range." }|'
+	check "macbase_set: the LAN address is refused (stock message)" is \
+		"$(mb '{"enable":1,"mac":"00d059c61243","ip":"192.168.0.10"}')" \
+		'{ "error": "entry 1: The static IP settings and lan IP is the same!" }|'
+	check "macbase_set: multicast, zero and malformed MAC addresses are refused" is \
+		"$(mb '{"mac":"01d059c61243","ip":"192.168.0.9"}')$(mb '{"mac":"00:00:00:00:00:00","ip":"192.168.0.9"}')$(mb '{"mac":"00d059c612","ip":"192.168.0.9"}')" \
+		'{ "error": "entry 1: Invalid MAC address." }|{ "error": "entry 1: Invalid MAC address." }|{ "error": "entry 1: Invalid MAC address." }|'
+	check "macbase_set: a MAC address or IP address twice is refused (stock message)" is \
+		"$(mb '{"mac":"00d059c61243","ip":"192.168.0.9"},{"mac":"00d059c61244","ip":"192.168.0.9"}')$(mb '{"mac":"00d059c61243","ip":"192.168.0.9"},{"mac":"00:D0:59:C6:12:43","ip":"192.168.0.8"}')" \
+		'{ "error": "entry 2: This static ip configuration already exists!" }|{ "error": "entry 2: This static ip configuration already exists!" }|'
+	check "macbase_set: more entries than the stock table holds are refused" is \
+		"$(mb "$(for i in 1 2 3 4 5 6 7 8 9; do printf '{"mac":"00d059c6120%d","ip":"192.168.0.10%d"},' $i $i; done | sed 's/,$//')")" \
+		'{ "error": "the stock table holds 8 entries" }|'
+	check "macbase_set: no entries empties the table" is "$(mb '')" \
+		'{ "ok": 0, "applied": [ "dhcp" ], "reboot_required": false }|del;del;apply dhcp;'
 }
 
 # ------------------------------------- EasyMesh role pinned (easymesh-pin)
@@ -1617,10 +1687,10 @@ PYEOF
 
 # ------------------------------------------------------------------- main
 
-groups="${*:-syntax json lint origin banks parsers wrapper ucimirror spi lanmgmt apply qos easymesh wifi ddns wireguard announce kmod helpers stockshell bootenv fwu banner theme}"
+groups="${*:-syntax json lint origin banks parsers wrapper ucimirror spi lanmgmt apply qos dhcpstatic easymesh wifi ddns wireguard announce kmod helpers stockshell bootenv fwu banner theme}"
 for g in $groups; do
 	case "$g" in
-		syntax|json|lint|origin|banks|parsers|wrapper|ucimirror|spi|lanmgmt|apply|qos|easymesh|wifi|ddns|wireguard|announce|kmod|helpers|stockshell|bootenv|fwu|banner|theme) "t_$g" ;;
+		syntax|json|lint|origin|banks|parsers|wrapper|ucimirror|spi|lanmgmt|apply|qos|dhcpstatic|easymesh|wifi|ddns|wireguard|announce|kmod|helpers|stockshell|bootenv|fwu|banner|theme) "t_$g" ;;
 		*) echo "unknown group: $g"; exit 2 ;;
 	esac
 done

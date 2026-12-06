@@ -122,6 +122,9 @@ PON, OMCI, WAN, WiFi and VoIP from the existing configuration (MIB).
     a port like a managed switch trunk); delete.
   * Network > LAN: address, ports, IGMP snooping, DHCP server; the page
     reloads after saving.
+  * Network > DHCP Static Lease: the stock MAC-Based Assignment table (a
+    fixed IP address for a MAC address, inside the DHCP pool; table size as
+    the stock configuration has it, 8 in the SDK), host hints from the LAN.
   * Network > Port Forwarding and DMZ: the stock rules (table size as the
     stock configuration has it, UPnP rules shown read-only), DMZ host.
   * Network > QoS: the stock Upstream QoS Policy, Downstream QoS Policy,
@@ -547,7 +550,7 @@ nijika boa [hidden|lan]               stock D-Link GUI on :8080: router-only or 
 nijika doh [on|off|url|add|del <upstream>|mode <mode>]   Secure DNS status / switch / upstreams / upstream mode
 nijika announce [on|off|lldp on|off|mndp on|off|once]   LLDP / MNDP neighbor announcements
 nijika uci [sync|diff]                /etc/config/rtk against the stock flash
-nijika apply wan [n]|firewall|lan|wlan|voip|gpon   apply the stock config to the running stack
+nijika apply wan [n]|firewall|lan|dhcp|wlan|voip|gpon   apply the stock config to the running stack
 nijika wan [list|delete <#>]          stock WAN connections (PON_<n>); delete one
 nijika reset [--all]                  stock config to factory defaults (hardware settings stay); --all: overlay too
 nijika banner | version | rtk [cmd]

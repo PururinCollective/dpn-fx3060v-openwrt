@@ -95,6 +95,7 @@ static int usage(void)
 	      "  qos-stop      before the QoS configuration changes: tear the running QoS down\n"
 	      "  qos           after the change: QoS policies, classification, traffic shaping\n"
 	      "  lan           LAN address and DHCP server\n"
+	      "  dhcp          DHCP server only (MAC_BASE_DHCP_TBL)\n"
 	      "  upnp          UPnP daemon (UPNP, UPNP_EXT_ITF)\n"
 	      "  wan-down <n>  before ATM_VC_TBL record <n> changes: take its connection down\n"
 	      "  wan-up <n>    after the change: bring record <n> up again, resync VoIP\n"
@@ -275,6 +276,9 @@ int main(int argc, char **argv)
 	} else if (!strcmp(cmd, "lan")) {
 		/* formTcpipLanSetup (LAN IP change), formDhcpd */
 		restart_lanip();
+		restart_dhcp();
+	} else if (!strcmp(cmd, "dhcp")) {
+		/* formmacBase (MAC-Based Assignment), after its chain writes */
 		restart_dhcp();
 	} else if (!strcmp(cmd, "upnp")) {
 		/* formUpnp, after its mib writes */

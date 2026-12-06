@@ -88,7 +88,8 @@ return view.extend({
 		o.value('0', _('Off'));
 		if (this.orig.DHCP_MODE != null && !/^[02]$/.test(this.orig.DHCP_MODE))
 			o.value(this.orig.DHCP_MODE, this.orig.DHCP_MODE == '1' ? _('Relay (set on the stock GUI)') : _('Other (%s)').format(this.orig.DHCP_MODE));
-		o = s.taboption('dhcp', form.Value, 'LAN_DHCP_POOL_START', _('First address'));
+		o = s.taboption('dhcp', form.Value, 'LAN_DHCP_POOL_START', _('First address'),
+			_('The DHCP server deletes a static lease (Network > DHCP Static Lease) outside the pool.'));
 		o.datatype = 'ip4addr';
 		o.depends('DHCP_MODE', '2');
 		o = s.taboption('dhcp', form.Value, 'LAN_DHCP_POOL_END', _('Last address'));
