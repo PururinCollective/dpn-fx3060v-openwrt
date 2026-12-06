@@ -64,6 +64,14 @@ extern void setupMultiAPAgent(char *role, char *role_prev, char *backhaul_link,
 extern int setupDHCPClient(void);
 extern void setupMultiAP_TMAuto(void);
 extern void setupMultiAPDisabled(void);
+/* Active DHCP Clients (libmib, as called by boa's dhcpClientList; SDK
+ * subr_net.c): the lease file of the stock udhcpd, renewed with SIGUSR1.
+ * Weak: a libmib without them fails only dhcp-clients. */
+extern int getDhcpClientLeasesDB(char **pdb, unsigned long *pdbLen) __attribute__((weak));
+extern int getOneDhcpClient(char **ppStart, unsigned long *size, char *ip, char *mac,
+			    char *liveTime, unsigned int *active_time) __attribute__((weak));
+extern int getDhcpClientHostName(char *leaseDB, int leaseCount, unsigned char *macAddress,
+				 char *hostName) __attribute__((weak));
 /* librtk (stock), as called by boa's formgponConf / restartOMCIsettings */
 extern int rt_gpon_deactivate(void);
 extern int rt_gpon_activate(int initState);
@@ -117,7 +125,10 @@ static int usage(void)
 	      "  voip          reload the VoIP configuration and restart the VoIP stack\n"
 	      "  gpon-omci     re-register with the OLT, OMCI MIB reset (LOID, OLT mode)\n"
 	      "  gpon-ploam <password>  set the PLOAM password and re-register\n"
-	      "  factory-reset the stock configuration (cs) to factory defaults; reboot after\n", stderr);
+	      "  factory-reset the stock configuration (cs) to factory defaults; reboot after\n"
+	      "  dhcp-clients  print the Active DHCP Clients of the stock DHCP server, one per\n"
+	      "                line: IP address, MAC address, expired time (s), host name\n"
+	      "                (tab separated)\n", stderr);
 	return 2;
 }
 
@@ -132,6 +143,44 @@ static int ploam_hex(const char *pw, char *out, size_t len)
 	for (i = 0; i < len; i++)
 		sprintf(out + 2 * i, "%02x", i < n ? (unsigned char)pw[i] : 0);
 	return 1;
+}
+
+/* Active DHCP Clients, as the stock dhcptbl.asp lists them: the leases
+ * with a client MAC address and time left. The record layout stays inside
+ * libmib: getOneDhcpClient walks the file, getDhcpClientHostName finds the
+ * host name. 4294967295 s is an infinite lease. */
+static int dhcp_clients(void)
+{
+	char ip[64], mac[64], live[96], name[512], *db = NULL, *p, *c;
+	unsigned long size = 0;
+	unsigned char hw[6];
+	unsigned int active;
+	int n, r;
+
+	if (!getDhcpClientLeasesDB || !getOneDhcpClient) {
+		fputs("rtk-apply: libmib has no DHCP lease reader\n", stderr);
+		return 1;
+	}
+	n = getDhcpClientLeasesDB(&db, &size);
+	if (n <= 0 || !db)
+		return 0;	/* no lease file, or no lease */
+	p = db;
+	while ((r = getOneDhcpClient(&p, &size, ip, mac, live, &active)) >= 0) {
+		if (r == 0)
+			continue;
+		name[0] = '\0';
+		if (getDhcpClientHostName &&
+		    sscanf(mac, "%hhx:%hhx:%hhx:%hhx:%hhx:%hhx",
+			   &hw[0], &hw[1], &hw[2], &hw[3], &hw[4], &hw[5]) == 6)
+			getDhcpClientHostName(db, n, hw, name);
+		name[sizeof(name) - 1] = '\0';
+		for (c = name; *c; c++)
+			if ((unsigned char)*c < 0x20 || *c == 0x7f)
+				*c = '?';
+		printf("%s\t%s\t%s\t%s\n", ip, mac, live, name);
+	}
+	free(db);
+	return 0;
 }
 
 static int wan_id, wan_idx, wan_size;	/* set by wan_record() */
@@ -407,6 +456,9 @@ int main(int argc, char **argv)
 		 * the return value); the stock reset button handler
 		 * (rtk_sys_pushbtn_reset_action) calls it too */
 		reset_cs_to_default(1);
+	} else if (!strcmp(cmd, "dhcp-clients")) {
+		/* dhcpClientList (Status > Active DHCP Clients) */
+		return dhcp_clients();
 	} else {
 		return usage();
 	}

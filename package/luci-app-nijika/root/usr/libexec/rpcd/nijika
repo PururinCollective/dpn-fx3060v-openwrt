@@ -480,6 +480,8 @@ easymesh_role() {
 	esac
 }
 
+# {"role", "pinned" (nijika.vendor.easymesh), "name", "backhaul" (as the
+#  stock page shows it, see easymesh_backhaul; empty: none), "running"}
 m_easymesh_get() {
 	need_vendor
 	local d
@@ -487,6 +489,7 @@ m_easymesh_get() {
 	json_add_string role "$(easymesh_role)"
 	json_add_string pinned "$(uci -q get nijika.vendor.easymesh || echo controller)"
 	json_add_string name "$(mib_get MAP_DEVICE_NAME)"
+	json_add_string backhaul "$(easymesh_backhaul)"
 	json_add_array running
 	for d in map_controller map_agent map_checker; do
 		pidof "$d" >/dev/null && json_add_string "" "$d"
@@ -495,8 +498,8 @@ m_easymesh_get() {
 	json_dump
 }
 
-# {"role": "disabled"|"controller"|"agent"|"auto", "backhaul": "0"|"1"|"3",
-#  "name": ""}
+# {"role": "disabled"|"controller"|"agent"|"auto", "backhaul": "0"|"1"|"3"
+#  (default 0, 5 GHz), "name": ""}
 # agent: this unit is a mesh satellite of another controller (wired
 # backhaul over a LAN port, or WiFi); its LAN becomes a DHCP client of the
 # controller's LAN and its DHCP server stops. Not for the router that
@@ -512,7 +515,7 @@ m_easymesh_set() {
 	json_get_var backhaul backhaul
 	json_get_var name name
 	case "$role" in disabled|controller|agent|auto) ;; *) err "role: disabled, controller, agent or auto" ;; esac
-	: "${backhaul:=3}"
+	: "${backhaul:=0}"
 	case "$backhaul" in 0|1|3) ;; *) err "backhaul: 0 (5 GHz), 1 (2.4 GHz) or 3 (auto)" ;; esac
 	prev=$(easymesh_role)
 	uci -q set nijika.vendor.easymesh="$role" && uci -q commit nijika
@@ -678,15 +681,18 @@ ip4_num() { # dotted quad -> number
 }
 
 # {"leases": [{"enable", "mac", "ip", "inst" (InstanceNum of a kept record,
-#  0 = new)}]}
+#  0 = new)}], "apply": true}
 # Replaces the table. Checked like formmacBase: a unicast MAC address, an
 # address in the DHCP pool (the stock setupDhcpd deletes a record outside
 # the pool) other than the LAN address, no MAC address or IP address twice.
-# Then `mib commit cs now` and restart_dhcp (rtk-apply dhcp).
+# Then `mib commit cs now` and restart_dhcp (rtk-apply dhcp). "apply":
+# false leaves the restart out: the LAN page saves its LAN settings right
+# after, and their restart of the DHCP server reads the new table.
 m_macbase_set() {
 	need_vendor
-	local n i r_en r_mac r_ip r_inst lo hi lan v max inst=0 seen=" " vals="$NIJIKA_RUNDIR/macbase.$$" ok=0
+	local n i r_en r_mac r_ip r_inst lo hi lan v max inst=0 seen=" " vals="$NIJIKA_RUNDIR/macbase.$$" ok=0 apply
 	json_load "$1"
+	json_get_var apply apply
 	json_select leases || err "leases missing"
 	json_get_keys n
 	lo=$(mib_get LAN_DHCP_POOL_START) hi=$(mib_get LAN_DHCP_POOL_END) lan=$(mib_get LAN_IP_ADDR)
@@ -725,10 +731,40 @@ m_macbase_set() {
 	chain_rewrite MAC_BASE_DHCP_TBL "$vals" || { rm -f "$vals"; err "the stock table is full or refused an entry"; }
 	rm -f "$vals"
 	rtk /bin/mib commit cs now >/dev/null 2>&1
-	apply_detached dhcp
 	json_init
 	json_add_int ok "$ok"
-	json_add_apply dhcp
+	if [ "$apply" = 0 ]; then
+		json_add_apply
+	else
+		apply_detached dhcp
+		json_add_apply dhcp
+	fi
+	json_dump
+}
+
+# {"clients": [{"ipaddr", "macaddr", "expires" (seconds left, 4294967295 =
+#  infinite), "hostname"}]}: the stock Active DHCP Clients (dhcpClientList),
+# read by libmib from the lease file of the stock udhcpd (rtk-apply
+# dhcp-clients)
+m_dhcp_clients() {
+	need_vendor
+	local out ip mac exp name tab
+	tab=$(printf '\t')
+	out=$(rtk /bin/rtk-apply dhcp-clients 2>/dev/null)
+	json_init
+	json_add_array clients
+	while IFS="$tab" read -r ip mac exp name; do
+		is_ip4 "$ip" || continue
+		json_add_object ""
+		json_add_string ipaddr "$ip"
+		json_add_string macaddr "$mac"
+		json_add_string expires "$exp"
+		json_add_string hostname "$name"
+		json_close_object
+	done <<EOF
+$out
+EOF
+	json_close_array
 	json_dump
 }
 
@@ -1239,7 +1275,8 @@ case "$1" in
 	"portfw_get": {},
 	"portfw_set": { "enable": false, "rules": [] },
 	"macbase_get": {},
-	"macbase_set": { "leases": [] },
+	"macbase_set": { "leases": [], "apply": true },
+	"dhcp_clients": {},
 	"qos_get": {},
 	"qos_set": { "mib": {}, "queues": [], "dqueues": [], "rules": [], "tc": [] },
 	"wan_status": {},
@@ -1284,6 +1321,7 @@ EOF
 			portfw_set) m_portfw_set "$input" ;;
 			macbase_get) m_macbase_get ;;
 			macbase_set) m_macbase_set "$input" ;;
+			dhcp_clients) m_dhcp_clients ;;
 			qos_get) m_qos_get ;;
 			qos_set) m_qos_set "$input" ;;
 			wan_status) m_wan_status ;;

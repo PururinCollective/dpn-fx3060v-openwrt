@@ -80,6 +80,38 @@ mib_set() {
 	rtk /bin/flash set "$1" "$2" >/dev/null 2>&1
 }
 
+# easymesh_backhaul -> the EasyMesh backhaul radio of the stock
+# configuration, as the stock WLAN > EasyMesh page shows it (boa
+# checkWrite "backhaul_link"): 0 wlan0 (5 GHz), 1 wlan1 (2.4 GHz), 3 both
+# (Auto); empty when no radio carries it. Controller (MAP_CONTROLLER 1): a
+# root or virtual AP record of the radio (0-4) with the backhaul BSS bit
+# (multiap_bss_type 0x40). Other roles: the enabled backhaul station
+# (repeater record 5, multiap_bss_type 0x80).
+easymesh_backhaul() {
+	local role bits=0 r t i v
+	role=$(mib_get MAP_CONTROLLER)
+	for r in 0 1; do
+		t=WLAN_MBSSIB_TBL
+		[ $r = 0 ] || t=WLAN1_MBSSIB_TBL
+		if [ "$role" = 1 ]; then
+			for i in 0 1 2 3 4; do
+				v=$(mib_get "$t.$i.multiap_bss_type")
+				case "$v" in ''|*[!0-9]*) continue ;; esac
+				[ $((v & 64)) = 0 ] || { bits=$((bits | (1 << r))); break; }
+			done
+		else
+			v=$(mib_get "$t.5.multiap_bss_type")
+			case "$v" in ''|*[!0-9]*) continue ;; esac
+			[ $((v & 128)) != 0 ] && [ "$(mib_get "$t.5.wlanDisabled")" = 0 ] && bits=$((bits | (1 << r)))
+		fi
+	done
+	case $bits in
+		1) echo 0 ;;
+		2) echo 1 ;;
+		3) echo 3 ;;
+	esac
+}
+
 # --- U-Boot environment via stock nv ----------------------------------------
 
 nv_get() {

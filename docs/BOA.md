@@ -77,6 +77,7 @@ queue, no initialisation needed.
 | `factory-reset` | formReboot's Restore Default without its reboot: `reset_cs_to_default(1)` |
 | `easymesh <role> <prev> <backhaul> [norestart]` | formMultiAP (0x44791c) Apply: `setupMultiAPController(role, prev, backhaul, &dhcp)` / `setupMultiAPAgent(role, prev, backhaul, &dhcp)` (backhaul 0 or 1; it sets `DHCP_MODE` 3, then `setupDHCPClient()`, `restart_dhcp()`) / `setupMultiAP_TMAuto()` / `setupMultiAPDisabled()`, `config_WLAN(ACT_RESTART, CONFIG_SSID_ALL)`, `Commit()` |
 | `easymesh-pair` | formMultiAP Start PBC (controller): `echo 2 > /tmp/virtual_push_button` |
+| `dhcp-clients` | read only, Status > Active DHCP Clients (`dhcptbl.asp`, `dhcpClientList`): `getDhcpClientLeasesDB()` (SIGUSR1 to the stock udhcpd, then its lease file), `getOneDhcpClient()` per lease, `getDhcpClientHostName()`; prints IP address, MAC address, expired time (s, 4294967295 = infinite) and host name, tab separated. The record layout stays inside libmib. The three are weak symbols: a libmib without them fails only this command. |
 | `snooping` | `rtk_multicast_snooping()` |
 | `lan-port <n>` | `restart_ethernet(n + 1)` |
 | `voip` | `reSync_reStartVoIP()` |
@@ -250,6 +251,18 @@ station defined it runs on the Ethernet backhaul only. `map_checker`
 records the backhaul type (Ethernet or WiFi) from the interface the
 controller was found on and counts link and heartbeat losses on it.
 
+Backhaul radio: the stock page reads it back from `multiap_bss_type` of the
+WLAN records (boa `checkWrite("backhaul_link")`): for a controller each
+radio with a root or virtual AP record (0-4) that has the backhaul BSS bit
+0x40, for the other roles each radio whose backhaul station (repeater
+record 5) has 0x80 and is enabled. One radio gives 0 (wlan0, 5 GHz) or 1
+(wlan1, 2.4 GHz), both give 3 (Auto: the stock B1 V2.0.6 page shows 3,
+the SDK source prints the band default instead). `easymesh_backhaul` in
+`/usr/lib/nijika/common.sh` does the same for LuCI and `easymesh-pin`.
+NijikaWrt sets 5 GHz unless chosen otherwise: the default of `rpcd
+easymesh_set`, and of `easymesh-pin` when it pins the role from auto or
+disabled (from controller to agent and back it keeps the radio).
+
 ## Port forwarding (formPortFw, PORT_FW_TBL)
 
 Record fields: `IP`, `externalportStart`/`externalportEnd` (the WAN
@@ -294,7 +307,11 @@ a smaller pool drops the static leases outside it.
 rpcd `macbase_get` reads the table from configd (`mib get`) with the pool,
 the LAN address and `DHCP_MODE`. rpcd `macbase_set` checks every entry as
 the stock form does, rewrites the table with `flash del/add/set`, runs `mib
-commit cs now` and `rtk-apply dhcp`.
+commit cs now` and `rtk-apply dhcp` (with `"apply": false` no restart: the
+LAN page saves a LAN change right after, and its `rtk-apply lan` restarts
+the DHCP server with the new table). rpcd `dhcp_clients` returns the stock
+Active DHCP Clients (`rtk-apply dhcp-clients`). LuCI shows both on
+Network > LAN, tab DHCP lease: the active clients above the table.
 
 ## Factory reset (formReboot, the reset button)
 

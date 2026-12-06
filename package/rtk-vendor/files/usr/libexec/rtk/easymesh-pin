@@ -13,6 +13,8 @@
 # A unit used as a satellite sets nijika.vendor.easymesh to agent: the role
 # is pinned at agent, and the LAN is a DHCP client of the controller's LAN
 # (wired backhaul over a LAN port, or the WiFi backhaul).
+# The backhaul radio stays as configured from controller to agent and back;
+# from the auto or disabled role it is 5 GHz (wlan0), the NijikaWrt default.
 #   easymesh-pin boot   before the stock WiFi starts: configuration only
 #   easymesh-pin        at runtime (nijika reload): also restarts WiFi
 
@@ -36,11 +38,15 @@ case "$cur" in
 esac
 [ "$cur" = "$id" ] && exit 0
 
+bh=
+case "$prev" in controller|agent) bh=$(easymesh_backhaul) ;; esac
+: "${bh:=0}"
+
 logger -t rtk-vendor "EasyMesh role: $prev -> $want (nijika.vendor.easymesh)"
 if [ "$1" = boot ]; then
-	rtk_apply easymesh "$want" "$prev" 3 norestart
+	rtk_apply easymesh "$want" "$prev" "$bh" norestart
 else
-	rtk_apply easymesh "$want" "$prev" 3
+	rtk_apply easymesh "$want" "$prev" "$bh"
 fi
 
 # an agent made the LAN a DHCP client (DHCP_MODE 3): the gateway serves

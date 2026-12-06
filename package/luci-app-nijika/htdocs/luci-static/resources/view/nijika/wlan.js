@@ -136,7 +136,7 @@ return view.extend({
 	},
 
 	render: function(data) {
-		var em = data[1] || {}, m, s, o;
+		var em = data[1] || {}, view = this, m, s, o;
 
 		m = new form.Map('rtk', _('WLAN Configuration'),
 			_('This page is used to configure the parameters for both radios, their SSIDs and EasyMesh, as the stock WLAN pages. Save & Apply restarts the WLAN (a few seconds without wireless).'));
@@ -436,12 +436,15 @@ return view.extend({
 		o.value('auto', _('Auto (D-Link/TM: mesh node without fibre)'));
 		o.cfgvalue = function() { return em.role || 'disabled'; };
 
+		/* the stock configuration's value (multiap_bss_type of the radios),
+		 * as the stock page shows it; 5 GHz when none is set */
 		o = unsaved(s.option(form.ListValue, '_em_backhaul', _('Backhaul'),
-			_('Radio of the WiFi backhaul between the mesh nodes. A node connected to the controller with a LAN cable uses the wired backhaul. For an agent, Auto selects 5 GHz.')));
-		o.value('3', _('Auto'));
+			_('Radio of the WiFi backhaul between the mesh nodes, 5 GHz by default. A node connected to the controller with a LAN cable (the same Layer 2 network) uses the wired backhaul: the stock mesh agent detects the controller on the LAN port and does not use the WiFi backhaul. Auto: the controller offers the backhaul on both radios; an agent uses 5 GHz.')));
 		o.value('0', _('5 GHz'));
 		o.value('1', _('2.4 GHz'));
-		o.cfgvalue = function() { return '3'; };
+		o.value('3', _('Auto (5 GHz and 2.4 GHz)'));
+		o.default = '0';
+		o.cfgvalue = function() { return /^[013]$/.test(em.backhaul) ? em.backhaul : '0'; };
 		o.depends('_em_role', 'controller');
 		o.depends('_em_role', 'agent');
 
@@ -458,8 +461,10 @@ return view.extend({
 			if (role == 'agent' && em.role != 'agent' &&
 			    !confirm(_('The LAN of this unit becomes a DHCP client and its DHCP server stops. Continue?')))
 				return;
-			return nc.callEasymeshSet(role, val('_em_backhaul') || '3', val('_em_name') || '').then(function(res) {
+			return nc.callEasymeshSet(role, val('_em_backhaul') || '0', val('_em_name') || '').then(function(res) {
 				notify(res, _('EasyMesh set to %s; WiFi restarts.').format(role));
+				if (res && res.ok)
+					view.emReload(role, val('_em_backhaul') || '0');
 			});
 		};
 
@@ -474,6 +479,26 @@ return view.extend({
 		s.children.forEach(function(c) { c.retain = true; });
 
 		return m.render();
+	},
+
+	/* After Apply EasyMesh: rtk-apply sets the role a second later, restarts
+	 * the WiFi and commits. Read the stock configuration again once it holds
+	 * the new role (a controller: and backhaul), then redraw, so the page
+	 * shows what the stock page shows. */
+	emReload: function(role, backhaul) {
+		var self = this, tries = 0;
+		var later = function(fn) {
+			return new Promise(function(resolve) { window.setTimeout(resolve, 2000); }).then(fn);
+		};
+		var check = function() {
+			return L.resolveDefault(nc.callEasymeshGet(), null).then(function(em) {
+				if (em && em.role == role && (role != 'controller' || em.backhaul == backhaul))
+					return nc.reloadView(self);
+				if (++tries < 20)
+					return later(check);
+			});
+		};
+		return later(check);
 	},
 
 	/* band steering follows the main SSIDs (after the fields are parsed) */

@@ -5,7 +5,7 @@
 			"ubus": {
 				"nijika": [ "status", "olt", "me", "provision", "diag", "mib_all", "mib_get", "chain",
 				            "quick_get", "ident_get", "boot_get", "fw_status", "voip_get", "easymesh_get",
-				            "portfw_get", "macbase_get", "qos_get", "wan_status", "ddns_status", "wg_status" ],
+				            "portfw_get", "macbase_get", "dhcp_clients", "qos_get", "wan_status", "ddns_status", "wg_status" ],
 				"luci-rpc": [ "getHostHints" ]
 			},
 			"uci": [ "nijika", "rtk" ]

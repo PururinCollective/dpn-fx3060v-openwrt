@@ -667,18 +667,24 @@ t_qos() {
 
 # ------------------------------------------------------------ dhcpstatic
 
-# Network > DHCP Static Lease: rpcd macbase_set (stock MAC-Based Assignment,
-# formmacBase, MAC_BASE_DHCP_TBL; docs/BOA.md) under the router's busybox and
-# jshn, the vendor stack stubbed
+# Network > LAN, DHCP lease tab: rpcd macbase_set (stock MAC-Based
+# Assignment, formmacBase, MAC_BASE_DHCP_TBL; docs/BOA.md) and dhcp_clients
+# (stock Active DHCP Clients, rtk-apply dhcp-clients) under the router's
+# busybox and jshn, the vendor stack stubbed
 t_dhcpstatic() {
 	echo "dhcpstatic (DHCP static leases: MAC_BASE_DHCP_TBL, as formmacBase)"
 	local D="$W/dhcpstatic" R="$TOP/build/stage"
 	is() { [ "$1" = "$2" ] || { echo "got: $1"; return 1; }; }
 	mkdir -p "$D/run"
-	pyjson "menu: Network > DHCP Static Lease after the LAN" "$TOP/package/luci-app-nijika/root/usr/share/luci/menu.d/luci-app-nijika.json" \
-		"d['admin/network/dhcpstatic']['action']['path'] == 'nijika/dhcpstatic' and d['admin/network/lan']['order'] < d['admin/network/dhcpstatic']['order'] < d['admin/network/wlan']['order']"
-	pyjson "ACL: macbase_get to read, macbase_set to write" "$TOP/package/luci-app-nijika/root/usr/share/rpcd/acl.d/luci-app-nijika.json" \
-		"'macbase_get' in d['luci-app-nijika']['read']['ubus']['nijika'] and 'macbase_set' in d['luci-app-nijika']['write']['ubus']['nijika']"
+	pyjson "menu: static leases on Network > LAN (DHCP lease tab), no page of their own" "$TOP/package/luci-app-nijika/root/usr/share/luci/menu.d/luci-app-nijika.json" \
+		"d['admin/network/lan']['action']['path'] == 'nijika/lan' and not any(k.endswith('/dhcpstatic') for k in d)"
+	local lanjs="$TOP/package/luci-app-nijika/htdocs/luci-static/resources/view/nijika/lan.js"
+	check "LAN page: tabs LAN, DHCP server, DHCP lease; active clients above the static table" sh -c "
+		grep -q \"s.tab('lease', _('DHCP lease'))\" '$lanjs' &&
+		[ \$(grep -n \"SectionValue, '_clients'\" '$lanjs' | cut -d: -f1) -lt \$(grep -n \"SectionValue, '_leases'\" '$lanjs' | cut -d: -f1) ] &&
+		[ ! -e '${lanjs%/*}/dhcpstatic.js' ]"
+	pyjson "ACL: macbase_get, dhcp_clients to read, macbase_set to write" "$TOP/package/luci-app-nijika/root/usr/share/rpcd/acl.d/luci-app-nijika.json" \
+		"{'macbase_get', 'dhcp_clients'} <= set(d['luci-app-nijika']['read']['ubus']['nijika']) and 'macbase_set' in d['luci-app-nijika']['write']['ubus']['nijika']"
 	if ! command -v qemu-aarch64-static >/dev/null || [ ! -f "$R/usr/share/libubox/jshn.sh" ] || [ ! -x "$R/usr/bin/jshn" ]; then
 		skp "macbase_set" "no qemu-aarch64-static or build/stage"
 		return
@@ -701,13 +707,14 @@ rtk() {
 		'/bin/flash del MAC_BASE_DHCP_TBL') echo \$((n - 1)) > '$D/num'; echo del >> '$D/calls' ;;
 		'/bin/flash add MAC_BASE_DHCP_TBL') echo \$((n + 1)) > '$D/num'; echo "NUM=\$((n + 1))" ;;
 		'/bin/flash set '*) shift 2; while [ \$# -gt 1 ]; do echo "set \$1=\$2"; echo "\${1#MAC_BASE_DHCP_TBL.}=\$2" >> '$D/calls'; shift 2; done ;;
+		'/bin/rtk-apply dhcp-clients') printf '192.168.0.23\ta4:83:e7:10:20:30\t85123\tlaptop\n192.168.0.42\t3c:22:fb:40:50:60\t4294967295\t\n' ;;
 	esac
 }
 STUB
 	mb() { # leases JSON -> reply|table writes (one line)
 		echo 2 > "$D/num"; : > "$D/calls"
 		QEMU_LD_PREFIX="$R" PATH="$R/usr/bin:$PATH" qemu-aarch64-static -L "$R" "$R/bin/busybox" sh -c \
-			". '$D/rpcd.sh'; . '$D/env.sh'; m_macbase_set '{\"leases\":[$1]}'" 2>/dev/null | tr -d '\n'
+			". '$D/rpcd.sh'; . '$D/env.sh'; m_macbase_set '{\"leases\":[$1]$2}'" 2>/dev/null | tr -d '\n'
 		printf '|'
 		tr '\n' ';' < "$D/calls"
 	}
@@ -731,6 +738,13 @@ STUB
 		'{ "error": "the stock table holds 8 entries" }|'
 	check "macbase_set: no entries empties the table" is "$(mb '')" \
 		'{ "ok": 0, "applied": [ "dhcp" ], "reboot_required": false }|del;del;apply dhcp;'
+	check "macbase_set: apply false writes the table without a DHCP restart (the LAN save restarts it)" is \
+		"$(mb '{"enable":1,"mac":"00d059c61243","ip":"192.168.0.100","inst":1}' ',"apply":false')" \
+		'{ "ok": 1, "applied": [ ], "reboot_required": false }|del;del;0.macAddr=00d059c61243;0.ipAddr=192.168.0.100;0.Enabled=1;0.InstanceNum=1;'
+	check "dhcp_clients: the stock Active DHCP Clients as JSON (an empty host name kept)" is \
+		"$(QEMU_LD_PREFIX="$R" PATH="$R/usr/bin:$PATH" qemu-aarch64-static -L "$R" "$R/bin/busybox" sh -c \
+			". '$D/rpcd.sh'; . '$D/env.sh'; m_dhcp_clients" 2>/dev/null | tr -d '\n\t')" \
+		'{ "clients": [ { "ipaddr": "192.168.0.23", "macaddr": "a4:83:e7:10:20:30", "expires": "85123", "hostname": "laptop" }, { "ipaddr": "192.168.0.42", "macaddr": "3c:22:fb:40:50:60", "expires": "4294967295", "hostname": "" } ] }'
 }
 
 # ------------------------------------- EasyMesh role pinned (easymesh-pin)
@@ -748,32 +762,51 @@ t_easymesh() {
 		echo "config_get() { local v; v=\$(cat '$D/want'); [ -n \"\$v\" ] || v=\$4; eval \"\$1=\\\$v\"; }"
 		echo "vendor_up() { :; }"
 		echo "mib_get() { sed -n \"s/^\$1=//p\" '$D/mib'; }"
+		echo "easymesh_backhaul() { sed -n 's/^BACKHAUL=//p' '$D/mib'; }"
 		echo "mib_set() { echo \"set \$1 \$2\" >> '$D/calls'; }"
 		echo "rtk_apply() { echo \"rtk-apply \$*\" >> '$D/calls'; }"
 		echo "apply_after() { echo \"apply \$*\" >> '$D/calls'; }"
 		echo "logger() { :; }"
 	} > "$D/env.sh"
 	sed '/^\. /d' "$TOP/package/rtk-vendor/files/usr/libexec/rtk/easymesh-pin" > "$D/pin"
-	pin() { # setting MAP_CONTROLLER DHCP_MODE [boot] -> calls, one line
+	pin() { # setting MAP_CONTROLLER DHCP_MODE [boot] [backhaul] -> calls, one line
 		printf '%s' "$1" > "$D/want"
-		printf 'MAP_CONTROLLER=%s\nDHCP_MODE=%s\n' "$2" "$3" > "$D/mib"
+		printf 'MAP_CONTROLLER=%s\nDHCP_MODE=%s\nBACKHAUL=%s\n' "$2" "$3" "$5" > "$D/mib"
 		: > "$D/calls"
 		"$BB" sh -c ". '$D/env.sh'; set -- $4; . '$D/pin'"
 		tr '\n' ';' < "$D/calls"
 	}
 	check "boot, stock auto: controller before the WiFi starts" \
-		sh -c "[ \"$(pin controller 3 2 boot)\" = 'rtk-apply easymesh controller auto 3 norestart;' ]"
+		sh -c "[ \"$(pin controller 3 2 boot)\" = 'rtk-apply easymesh controller auto 0 norestart;' ]"
 	check "boot after a WPS press without fibre (agent): controller, DHCP server again" \
-		sh -c "[ \"$(pin controller 2 3 boot)\" = 'rtk-apply easymesh controller agent 3 norestart;set DHCP_MODE 2;' ]"
+		sh -c "[ \"$(pin controller 2 3 boot)\" = 'rtk-apply easymesh controller agent 0 norestart;set DHCP_MODE 2;' ]"
 	check "runtime: WiFi restart and the LAN applied" \
-		sh -c "[ \"$(pin '' 2 3)\" = 'rtk-apply easymesh controller agent 3;set DHCP_MODE 2;apply lan;' ]"
+		sh -c "[ \"$(pin '' 2 3)\" = 'rtk-apply easymesh controller agent 0;set DHCP_MODE 2;apply lan;' ]"
 	check "disabled is pinned too, a LAN DHCP client of its own stays" \
-		sh -c "[ \"$(pin disabled 1 3 boot)\" = 'rtk-apply easymesh disabled controller 3 norestart;' ]"
+		sh -c "[ \"$(pin disabled 1 3 boot)\" = 'rtk-apply easymesh disabled controller 0 norestart;' ]"
 	check "nothing to do when the role matches; auto is left to the stock stack" \
 		sh -c "[ -z \"$(pin controller 1 2 boot)$(pin auto 2 3 boot)\" ]"
 	check "satellite: agent pinned, its LAN DHCP client mode is kept" \
-		sh -c "[ \"$(pin agent 3 2 boot)\" = 'rtk-apply easymesh agent auto 3 norestart;' ] &&
+		sh -c "[ \"$(pin agent 3 2 boot)\" = 'rtk-apply easymesh agent auto 0 norestart;' ] &&
 			[ -z \"$(pin agent 2 3 boot)\" ]"
+	check "backhaul: kept from controller to agent and back, 5 GHz from auto or disabled" \
+		sh -c "[ \"$(pin agent 1 2 boot 1)\" = 'rtk-apply easymesh agent controller 1 norestart;' ] &&
+			[ \"$(pin controller 2 3 '' 3)\" = 'rtk-apply easymesh controller agent 3;set DHCP_MODE 2;apply lan;' ] &&
+			[ \"$(pin controller 3 2 boot 1)\" = 'rtk-apply easymesh controller auto 0 norestart;' ] &&
+			[ \"$(pin controller 2 3 boot)\" = 'rtk-apply easymesh controller agent 0 norestart;set DHCP_MODE 2;' ]"
+	# easymesh_backhaul (common.sh): the stock page's backhaul_link
+	sed -n '/^easymesh_backhaul() {/,/^}/p' "$LIB/common.sh" > "$D/bh.sh"
+	bh() { # MIB lines -> easymesh_backhaul
+		printf '%s\n' "$@" > "$D/bhmib"
+		"$BB" sh -c "mib_get() { sed -n \"s/^\$1=//p\" '$D/bhmib'; }; . '$D/bh.sh'; easymesh_backhaul"
+	}
+	check "backhaul read back as the stock page: 5 GHz, 2.4 GHz, both (Auto), none" sh -c "
+		[ \"$(bh MAP_CONTROLLER=1 WLAN_MBSSIB_TBL.0.multiap_bss_type=32 WLAN_MBSSIB_TBL.1.multiap_bss_type=64 WLAN1_MBSSIB_TBL.1.multiap_bss_type=32)\" = 0 ] &&
+		[ \"$(bh MAP_CONTROLLER=1 WLAN_MBSSIB_TBL.1.multiap_bss_type=32 WLAN1_MBSSIB_TBL.1.multiap_bss_type=96)\" = 1 ] &&
+		[ \"$(bh MAP_CONTROLLER=1 WLAN_MBSSIB_TBL.1.multiap_bss_type=64 WLAN1_MBSSIB_TBL.1.multiap_bss_type=64)\" = 3 ] &&
+		[ -z \"$(bh MAP_CONTROLLER=0 WLAN_MBSSIB_TBL.1.multiap_bss_type=64)\" ]"
+	check "backhaul of an agent: the enabled backhaul station (record 5)" sh -c "
+		[ \"$(bh MAP_CONTROLLER=2 WLAN1_MBSSIB_TBL.5.multiap_bss_type=128 WLAN1_MBSSIB_TBL.5.wlanDisabled=0 WLAN_MBSSIB_TBL.5.multiap_bss_type=128 WLAN_MBSSIB_TBL.5.wlanDisabled=1)\" = 1 ]"
 }
 
 # ------------------------------------------------- WiFi defaults (first boot)

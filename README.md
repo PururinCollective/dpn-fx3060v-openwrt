@@ -120,9 +120,10 @@ PON, OMCI, WAN, WiFi and VoIP from the existing configuration (MIB).
     IPv4/IPv6, port mapping (untagged) and VLAN tagging (LAN ports carrying
     the connection's VLAN tagged, so several bridged connections can share
     a port like a managed switch trunk); delete.
-  * Network > LAN: address, ports, IGMP snooping, DHCP server; the page
-    reloads after saving.
-  * Network > DHCP Static Lease: the stock MAC-Based Assignment table (a
+  * Network > LAN: tabs LAN (address, ports, IGMP snooping), DHCP server
+    and DHCP lease; the page reloads after saving. DHCP lease: the stock
+    Active DHCP Clients (refreshed every few seconds, *Assign IP* takes a
+    client into the table) above the stock MAC-Based Assignment table (a
     fixed IP address for a MAC address, inside the DHCP pool; table size as
     the stock configuration has it, 8 in the SDK), host hints from the LAN.
   * Network > Port Forwarding and DMZ: the stock rules (table size as the
@@ -136,7 +137,8 @@ PON, OMCI, WAN, WiFi and VoIP from the existing configuration (MIB).
   * Network > Wireless: a tab per radio (mode incl. "no 802.11b" and
     "802.11ax only", channel, width, TX power, OFDMA, beacon/DTIM, WMM),
     main and guest SSIDs (WPA2/WPA3, PMF, 802.11r/k/v), WPS (push button,
-    PIN), and EasyMesh (role, backhaul, pairing). The role is pinned at boot
+    PIN), and EasyMesh (role; backhaul radio, 5 GHz by default and read
+    back as the stock page shows it; pairing). The role is pinned at boot
     (`nijika.vendor.easymesh`, default controller): D-Link/TM's "auto" turns
     the unit into a mesh node when the WPS button is pressed without fibre
     (LAN DHCP client, no DHCP server), which only suits a spare unit. The

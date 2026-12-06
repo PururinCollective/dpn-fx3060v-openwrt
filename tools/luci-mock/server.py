@@ -40,7 +40,7 @@ THEME = os.environ.get('LUCI_THEME', 'footstrap')
 CACHE = os.path.join(tempfile.gettempdir(), 'nijika-luci-mock')
 HTDOCS = [CACHE] + sorted(os.path.join(TOP, 'package', p, 'htdocs') for p in os.listdir(os.path.join(TOP, 'package'))
                           if os.path.isdir(os.path.join(TOP, 'package', p, 'htdocs')))
-VIEWS = ['status', 'quicksetup', 'wan', 'lan', 'dhcpstatic', 'wlan', 'portfw', 'dmz', 'qos', 'voip', 'upnp', 'ddns', 'dns', 'wireguard', 'gpon', 'provision', 'identity', 'mib', 'firmware', 'settings']
+VIEWS = ['status', 'quicksetup', 'wan', 'lan', 'wlan', 'portfw', 'dmz', 'qos', 'voip', 'upnp', 'ddns', 'dns', 'wireguard', 'gpon', 'provision', 'identity', 'mib', 'firmware', 'settings']
 OVERVIEW_DROPPED = ('29_ports.js', '30_network.js', '40_dhcp.js', '50_dsl.js', '60_wifi.js')   # scripts/assemble.sh
 BOOT = time.time()
 MACBASE = [{'macAddr': '00d059c61243', 'ipAddr': '192.168.0.100', 'Enabled': '1', 'InstanceNum': '1'},
@@ -232,16 +232,22 @@ def nijika_call(method, args):
     if method == 'macbase_set':
         MACBASE[:] = [{'macAddr': l['mac'], 'ipAddr': l['ip'], 'Enabled': str(l['enable']),
                        'InstanceNum': str(l.get('inst') or i + 1)} for i, l in enumerate(args.get('leases', []))]
-        return {'ok': len(MACBASE), 'applied': ['dhcp'], 'reboot_required': False}
+        return {'ok': len(MACBASE), 'applied': ['dhcp'] if args.get('apply', True) else [], 'reboot_required': False}
+    if method == 'dhcp_clients':
+        return {'clients': [{'ipaddr': '192.168.0.23', 'macaddr': 'a4:83:e7:10:20:30', 'expires': '85123', 'hostname': 'laptop'},
+                            {'ipaddr': '192.168.0.42', 'macaddr': '3c:22:fb:40:50:60', 'expires': '4294967295', 'hostname': ''},
+                            {'ipaddr': '192.168.0.100', 'macaddr': '00:d0:59:c6:12:43', 'expires': '3600', 'hostname': 'printer'}]}
     if method == 'qos_get':
         return QOS
     if method == 'qos_set':
         qos_store(args)
         return {'ok': True, 'applied': ['qos'], 'reboot_required': False}
     if method == 'easymesh_get':
-        return {'role': UCI['rtk']['mib'].get('_role', 'controller'), 'pinned': UCI['rtk']['mib'].get('_role', 'controller'), 'name': UCI['rtk']['mib'].get('MAP_DEVICE_NAME', ''), 'running': []}
+        return {'role': UCI['rtk']['mib'].get('_role', 'controller'), 'pinned': UCI['rtk']['mib'].get('_role', 'controller'), 'name': UCI['rtk']['mib'].get('MAP_DEVICE_NAME', ''),
+                'backhaul': UCI['rtk']['mib'].get('_backhaul', '0'), 'running': []}
     if method == 'easymesh_set':
         UCI['rtk']['mib']['_role'] = args.get('role')
+        UCI['rtk']['mib']['_backhaul'] = '0' if args.get('role') == 'agent' and args.get('backhaul') == '3' else args.get('backhaul', '0')
         return {'ok': True, 'applied': ['wlan', 'lan'] if args.get('role') == 'agent' else ['wlan'], 'reboot_required': False}
     if method == 'easymesh_pair':
         return {'ok': True}
