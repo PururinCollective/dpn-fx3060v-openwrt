@@ -164,4 +164,23 @@ Same partitions and U-Boot environment as the A1, but smaller rootfs volumes:
   (`WLAN_BAND` 128) on both radios, OFDMA on, 160 MHz on 5 GHz, 40 MHz on
   2.4 GHz with `WLAN1_11NCOEXIST=0` (libmib then forces 40 MHz,
   `force_2g_40m`). BSS colouring is on by default for every device.
+* Transmit power: the `rtw` PHL driver (`g6_wifi_driver`) sets the per-packet
+  power to the minimum of three inputs - the per-rate calibration power (EFUSE
+  power-by-rate, the `HW_WLAN0_TX_POWER_*` tables), the regulatory limit
+  (`TXPWR_LMT.txt`, selected per domain or country code by the
+  `txpwr_lmt_index` MIB), and the user scale. The only transmit power option
+  the stock stack exposes is the scale `WLAN_RFPOWER_SCALE` /
+  `WLAN1_RFPOWER_SCALE` (per radio, MIB `txPower`), default 0 (100%); it
+  attenuates below the calibrated level only and has no value above 100%. The
+  `HW_WLAN*_TX_POWER_*` bytes are fixed-point calibration power indices (scaled
+  by `txgi_pdbm` in the driver), not dBm. Observed in the Realtek LUNA SDK
+  (AGENTS.md sections 1 and 12).
+* The stock stack does not expose an absolute transmit power in dBm: the web
+  GUI field is the percentage scale above, not the dBm value some ceiling
+  access points present. The maximum transmit power is the EFUSE-calibrated
+  level; no configuration raises it above the calibration or to a fixed 24 dBm
+  or 30 dBm. Output is bounded further by the front-end module (RTK66587 on
+  5 GHz, RTK66287 on 2.4 GHz) and by the regulatory EIRP limit; a level above
+  the calibrated range reduces 802.11ax modulation quality and usable range.
+  Not measured on the test unit.
 * FXS: DUSLIC XS (`DUSLIC XS device driver, version 1.3.1.0`), TAPI 4.17.
