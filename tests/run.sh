@@ -376,7 +376,7 @@ config_get() { eval "_v=\${CFG_$2_$3-}"; [ -n "$_v" ] || _v="$4"; eval "$1=\$_v"
 FN
 	sed -e "s|^\. /lib/functions.sh|. $V/functions.sh|" \
 		"$TOP/package/nijika/files/usr/libexec/nijika/dnsproxy-run" > "$V/dnsproxy-run"
-	printf '%s\n' wpad.dlinkrouter.local ims.tm.com.my 'bad name;' > "$V/nijika/dns-split"
+	printf '%s\n' wpad.dlinkrouter.local ims.tm.com.my 'bad name;' 10.225.0.1 a..b .lead 123 > "$V/nijika/dns-split"
 	NIJIKA_DNS_SPLIT="$V/nijika/dns-split" "$BB" sh "$V/dnsproxy-run" --print > "$V/dnsproxy.cmd"
 	check "dnsproxy: port 53, the default resolver in parallel mode, cache, bootstrap DNS" sh -c "
 		grep -q -- '--listen 0.0.0.0 --port 53 --upstream https://b.hitoha.moe/dns-query --upstream-mode parallel ' '$V/dnsproxy.cmd' &&
@@ -385,6 +385,8 @@ FN
 	check "dnsproxy: ISP domains and private reverse lookups to the stock dnsmasq" sh -c "
 		grep -q -- '--upstream \[/ims.tm.com.my/wpad.dlinkrouter.local/\]127.0.0.1:5054' '$V/dnsproxy.cmd' &&
 		grep -q -- '--private-rdns-upstream 127.0.0.1:5054' '$V/dnsproxy.cmd' && ! grep -q 'bad' '$V/dnsproxy.cmd'"
+	check "dnsproxy: IPv4 addresses and empty labels of the stock server=/.../ lines left out" sh -c "
+		! grep -qE '10\\.225|a\\.\\.b|lead|/123/' '$V/dnsproxy.cmd'"
 	rm -f "$V/nijika/dns-split"
 	CFG_doh_resolver_url=https://dns.example/q CFG_doh_stock_port=5099 NIJIKA_DNS_SPLIT="$V/nijika/dns-split" \
 		"$BB" sh "$V/dnsproxy-run" --print > "$V/dnsproxy.cmd"

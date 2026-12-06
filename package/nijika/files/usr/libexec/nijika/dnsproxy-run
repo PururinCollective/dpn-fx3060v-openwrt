@@ -95,10 +95,14 @@ for b in $(echo "$boot" | tr ',' ' '); do
 	set -- "$@" --bootstrap "$b"
 done
 
-# one [/a/b/c/]upstream entry for every ISP domain
+# one [/a/b/c/]upstream entry for every ISP domain. The stock config also
+# has server=/<IPv4 address>/ lines (TM VoIP: server=/10.225.0.1/...);
+# dnsproxy refuses the whole upstream list for a name with an all-numeric
+# top-level label, so these and names with an empty label are left out.
 doms=
 if [ -s "$SPLIT" ]; then
-	for d in $(grep -E '^[A-Za-z0-9._-]+$' "$SPLIT" | sed 's/\.*$//' | sort -u); do
+	for d in $(grep -E '^[A-Za-z0-9._-]+$' "$SPLIT" | sed 's/\.*$//' |
+		grep -vE '^\.|\.\.|(^|\.)[0-9]+$' | sort -u); do
 		doms="$doms$d/"
 	done
 fi
