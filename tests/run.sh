@@ -184,11 +184,13 @@ t_banks() {
 		case \"$(sz 0 50 3000)\" in *'does not fit ubi_r1 (1000 bytes): ubi_r1 is grown to 3000 bytes (20 of 50 free'*'rc=0;grow=ubi_r1;') ;; *) exit 1 ;; esac"
 	check "sysupgrade: running bank 1 checks ubi_r0" sh -c "
 		case \"$(sz 1 50 3000)\" in *'ubi_r0 is grown'*'grow=ubi_r0;') ;; *) exit 1 ;; esac"
+	check "sysupgrade: too few free erase blocks for the profile size: grown to the image size" sh -c "
+		case \"$(sz 0 15 3000)\" in *'ubi_r1 is grown to 2000 bytes (10 of 15 free'*'rc=0;grow=ubi_r1;') ;; *) exit 1 ;; esac"
 	check "sysupgrade: not enough free erase blocks, or bigger than the profile size: refused" sh -c "
-		case \"$(sz 0 5 3000)\" in *'needs 20 free erase blocks, 5 available;rc=1;'*) ;; *) exit 1 ;; esac &&
+		case \"$(sz 0 5 3000)\" in *'needs 10 free erase blocks, 5 available;rc=1;'*) ;; *) exit 1 ;; esac &&
 		case \"$(sz 0 50 1500)\" in *'does not fit ubi_r1 (1000 bytes);rc=1;'*) ;; *) exit 1 ;; esac"
 	check "sysupgrade: fw_flash grows the target volume before writing" sh -c "
-		sed -n '/^fw_flash() {/,/^}/p' '$fw' | grep -q 'ubirsvol\" /dev/ubi0 -N \"ubi_r\$target\" -s \"\$NIJIKA_ROOTFS_MAX\"' &&
+		sed -n '/^fw_flash() {/,/^}/p' '$fw' | grep -q 'ubirsvol\" /dev/ubi0 -N \"ubi_r\$target\" -s \"\$FW_GROW_SIZE\"' &&
 		grep -q 'tar -xOf \"\$img\" \"\$FW_ROOT\" 2>/dev/null | head -c 4' '$fw'"
 	if [ -f "$TOP/build/stage/etc/nijika_release" ]; then
 		local sdev smin
@@ -1039,7 +1041,7 @@ t_fwu() {
 	# every factory image in bin/ (one per device); scenario:expected exit code
 	for img in "$TOP"/bin/*-factory.bin; do
 		tag=$(basename "$img" | sed -n 's/.*-\(dlink_.*\)-factory\.bin$/\1/p')
-		for s in 1:0 2:0 3:1 4:1 5:1 6:1 7:0 8:1 9:1 10:1 11:0 12:0 13:1; do
+		for s in 1:0 2:0 3:1 4:1 5:1 6:1 7:0 8:1 9:1 10:1 11:0 12:0 13:1 14:0 15:0 16:1; do
 			want=${s#*:}
 			got=$("$TOP/tools/fwu-dryrun.sh" "$img" "${s%%:*}" 2>&1 | sed -n 's/^ exit code \([0-9]*\),.*/\1/p')
 			title=$("$TOP/tools/fwu-dryrun.sh" "$img" "${s%%:*}" 2>&1 | sed -n "s/^ \(${s%%:*}\. .*\)/\1/p")

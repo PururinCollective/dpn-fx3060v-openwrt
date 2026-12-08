@@ -35,6 +35,12 @@ swiotlb=noforce mtdparts=ca_spinand_flash:2048K(boot),256K@0x280000(env),256K@0x
 | 7.. | (apps/framework/osgi) | | 11 user volumes in total on the factory unit |
 | 120 | `rootfs_data` | free space - 8 PEBs | **NijikaWrt only**: OpenWrt overlay (UBIFS), created on first boot |
 
+The `ubi_r0` / `ubi_r1` sizes differ between units. The factory unit has
+0x4600000 (70 MiB, = `pfl_rootfs*_sz` in the U-Boot environment); other A1
+units have 26284032 bytes (207 LEBs, about 25 MiB), as on the B1. The
+installers grow a target `ubi_r` that is too small for the image (see
+`fwu.sh` below).
+
 The factory unit reports 268 free PEBs (~32 MiB). NijikaWrt creates
 `rootfs_data` with an explicit high volume id (120) so the gluebi mtd numbers
 of the stock volumes, and therefore `root=31:8` and `root=31:11`, never shift.
@@ -94,13 +100,26 @@ install"):
 
 | member | |
 |---|---|
-| `fwu.sh` | upgrade script run by the stock web GUI (A1) or from the stock shell (B1): `sh fwu.sh <bank> <tar>`. Checks the running firmware is the stock firmware of the image's revision and at least its minimum version (`IMG_STOCK_MIN`, AGENTS.md section 10), never writes the running bank (from `root=`), verifies md5 and sizes against the target volumes (kernel ≤ 6 MiB) before writing, grows a too small target `ubi_r` to `ROOTFS_MAX` with `ubirsvol` when enough erase blocks are free (B1: 25 MiB volumes), and marks `rootfs_data` for a wipe (factory install = OpenWrt defaults) |
+| `fwu.sh` | upgrade script run by the stock web GUI (A1) or from the stock shell (B1): `sh fwu.sh <bank> <tar>`. Checks the running firmware is the stock firmware of the image's revision and at least its minimum version (`IMG_STOCK_MIN`, AGENTS.md section 10), never writes the running bank (from `root=`), verifies md5 and sizes against the target volumes (kernel ≤ 6 MiB) before writing, grows a too small target `ubi_r` with `ubirsvol` (25 MiB volumes: B1 and some A1 units), and marks `rootfs_data` for a wipe (factory install = OpenWrt defaults) |
 | `dtb` | device tree → `ubi_DTB<n>` |
 | `kimage` | FIT image (lzma kernel + fdt) → `ubi_k<n>` |
 | `rootfs` | squashfs (xz) → `ubi_r<n>`, max 73400320 bytes |
 | `fwu_ver` | version string → `sw_version<n>` |
 | `hw_ver` | `skip` disables the `HW_HWVER` check |
 | `md5.txt` | md5 of all members |
+
+Growing a too small target `ubi_r`: `fwu.sh` uses the first of these sizes the
+free erase blocks allow: `ROOTFS_MAX` (0x4600000), the image size plus 8 MiB,
+the image size. An earlier NijikaWrt leaves the free erase blocks in
+`rootfs_data` (all free space minus 8 PEBs). When the free erase blocks alone
+are not enough, `fwu.sh` removes `rootfs_data` with `ubirmvol` (stock
+`/bin/ubirmvol`) and uses its erase blocks; the factory install resets the
+overlay anyway, and the first NijikaWrt boot creates it again from the free
+space left (`75_nijika_rootfs_data`). Only the image size plus 8 MiB with at
+least 128 PEBs left for the overlay, or the image size with at least 25 PEBs
+left, is used then. Otherwise the installer stops before anything is written
+(`[x] rootfs (...) does not fit ubi_r<n> (...); growing it needs <n> free
+erase blocks, ...`).
 
 ### Sysupgrade (`*-sysupgrade.bin`), OpenWrt
 
@@ -122,5 +141,8 @@ volumes of the bank that is written (the inactive one). A rootfs larger than
 that bank's `ubi_r<n>` but not larger than the profile size
 (`NIJIKA_ROOTFS_MAX`, 0x4600000) is accepted when enough erase blocks are
 free: `fw_flash` grows the volume with the stock `ubirsvol` before writing,
-as `fwu.sh` does (`fw_check_size` in `usr/lib/nijika/fw.sh`). Seen on an A1
-with 26284032-byte `ubi_r` volumes, as on the B1.
+to the first of `NIJIKA_ROOTFS_MAX`, the image size plus 8 MiB, the image size
+that the free erase blocks allow (`fw_check_size` in
+`usr/lib/nijika/fw.sh`). Unlike `fwu.sh`, sysupgrade never removes
+`rootfs_data`: the running system uses it. Seen on an A1 with 26284032-byte
+`ubi_r` volumes, as on the B1.

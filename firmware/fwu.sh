@@ -239,14 +239,32 @@ ok "upgrade: ${stock_ver:-unknown} -> $new_ver"
 skip "hw_ver check not used (image hw_ver=$(tar -xOf "$img" hw_ver 2>/dev/null))"
 
 # --- sizes against the target volumes --------------------------------------------
-# The rootfs volume of the target bank may be smaller than the image (B1: the
-# stock UBI layout makes ubi_r0/ubi_r1 25 MiB, while pfl_rootfs*_sz in the
-# U-Boot environment is 70 MiB). Then it is grown to ROOTFS_MAX (the profile
-# size, = pfl_rootfs*_sz) with ubirsvol before writing, when the free erase
-# blocks allow it. The volume keeps its id, so root=31:8 / 31:11 stays valid;
-# U-Boot does not read the rootfs volume. Only the target bank changes.
+# The rootfs volume of the target bank may be smaller than the image (B1 and
+# some A1 units: the stock UBI layout makes ubi_r0/ubi_r1 25 MiB, while
+# pfl_rootfs*_sz in the U-Boot environment is 70 MiB). Then it is grown with
+# ubirsvol before writing, to the first of these sizes the free erase blocks
+# allow:
+#   ROOTFS_MAX (the profile size, = pfl_rootfs*_sz),
+#   the image size plus ROOTFS_HEADROOM (room for later upgrades),
+#   the image size.
+# An earlier NijikaWrt leaves the free erase blocks in the OpenWrt overlay
+# (rootfs_data, all free space minus 8 erase blocks). A factory install resets
+# that overlay anyway, so when the free erase blocks alone are not enough, the
+# overlay is removed and its erase blocks are used; the first NijikaWrt boot
+# creates it again from what is left (preinit, 75_nijika_rootfs_data). Only
+# sizes that leave room for that overlay are used.
+# The volume keeps its id, so root=31:8 / 31:11 stays valid; U-Boot does not
+# read the rootfs volume. Only the target bank changes.
 
-grow=""
+ROOTFS_HEADROOM=8388608		# 8 MiB
+DATA_MIN=25			# erase blocks preinit needs to create rootfs_data
+DATA_KEEP=128			# erase blocks kept for rootfs_data when adding headroom
+
+blocks() { # <bytes> -> erase blocks
+	echo $(( ($1 + leb - 1) / leb ))
+}
+
+grow="" grow_to="" drop=""
 step "checking sizes against bank $bank volumes"
 for pair in "dtb:ubi_DTB$bank" "kimage:ubi_k$bank" "rootfs:ubi_r$bank"; do
 	m=${pair%%:*}
@@ -264,12 +282,39 @@ for pair in "dtb:ubi_DTB$bank" "kimage:ubi_k$bank" "rootfs:ubi_r$bank"; do
 		free=$(cat "$SYS_UBI/ubi0/avail_eraseblocks" 2>/dev/null)
 		[ -n "$leb" ] && [ "$leb" -gt 0 ] && [ -n "$free" ] ||
 			fail $ST_TOO_BIG "$m ($size bytes) does not fit $v ($limit bytes), free UBI space unknown"
-		need=$(( (ROOTFS_MAX + leb - 1) / leb - (limit + leb - 1) / leb ))
-		if [ "$need" -gt "$free" ]; then
-			fail $ST_TOO_BIG "$m ($size bytes) does not fit $v ($limit bytes); growing it to $ROOTFS_MAX bytes needs $need free erase blocks, $free available"
+		have=$(blocks "$limit")
+		fit=$(( $(blocks "$size") * leb ))
+		room=$(( fit + ROOTFS_HEADROOM ))
+		[ "$room" -gt "$ROOTFS_MAX" ] && room=$ROOTFS_MAX
+		# free erase blocks alone
+		for t in $ROOTFS_MAX $room $fit; do
+			need=$(( $(blocks "$t") - have ))
+			[ "$need" -le "$free" ] && { grow_to=$t; break; }
+		done
+		# free erase blocks plus those of an earlier OpenWrt overlay
+		data=$(vol_dev rootfs_data)
+		reclaim=0
+		[ -n "$data" ] && reclaim=$(cat "$SYS_UBI/${data#/dev/}/reserved_ebs" 2>/dev/null)
+		reclaim=${reclaim:-0}
+		if [ -z "$grow_to" ] && [ "$reclaim" -gt 0 ]; then
+			for t in "$room:$DATA_KEEP" "$fit:$DATA_MIN"; do
+				need=$(( $(blocks "${t%%:*}") - have ))
+				[ $(( free + reclaim - need )) -ge "${t#*:}" ] && { grow_to=${t%%:*}; drop=$data; break; }
+			done
+		fi
+		if [ -z "$grow_to" ]; then
+			need=$(( $(blocks "$fit") - have ))
+			[ -n "$data" ] &&
+				fail $ST_TOO_BIG "$m ($size bytes) does not fit $v ($limit bytes); growing it needs $need free erase blocks, $free available and $reclaim in rootfs_data (at least $DATA_MIN kept for it)"
+			fail $ST_TOO_BIG "$m ($size bytes) does not fit $v ($limit bytes); growing it needs $need free erase blocks, $free available"
 		fi
 		grow="$dev"
-		warn "$m $size bytes does not fit $v ($limit bytes): $v will be grown to $ROOTFS_MAX bytes ($need of $free free erase blocks)"
+		need=$(( $(blocks "$grow_to") - have ))
+		if [ -n "$drop" ]; then
+			warn "$m $size bytes does not fit $v ($limit bytes): $v will be grown to $grow_to bytes ($need erase blocks: $free free, $reclaim from the OpenWrt overlay rootfs_data, which is removed)"
+		else
+			warn "$m $size bytes does not fit $v ($limit bytes): $v will be grown to $grow_to bytes ($need of $free free erase blocks)"
+		fi
 	elif [ "$size" -gt "$limit" ]; then
 		fail $ST_TOO_BIG "$m ($size bytes) does not fit $v ($limit bytes)"
 	else
@@ -279,9 +324,15 @@ done
 
 # --- write -----------------------------------------------------------------------
 
+if [ -n "$drop" ]; then
+	step "removing the OpenWrt overlay rootfs_data ($drop), created again on first boot"
+	ubirmvol /dev/ubi0 -N rootfs_data || fail $ST_TOO_BIG "removing rootfs_data failed"
+	ok "rootfs_data removed, $(cat "$SYS_UBI/ubi0/avail_eraseblocks" 2>/dev/null) free erase blocks"
+fi
+
 if [ -n "$grow" ]; then
-	step "growing ubi_r$bank ($grow) to $ROOTFS_MAX bytes"
-	ubirsvol /dev/ubi0 -N "ubi_r$bank" -s "$ROOTFS_MAX" || fail $ST_TOO_BIG "growing ubi_r$bank failed"
+	step "growing ubi_r$bank ($grow) to $grow_to bytes"
+	ubirsvol /dev/ubi0 -N "ubi_r$bank" -s "$grow_to" || fail $ST_TOO_BIG "growing ubi_r$bank failed"
 	ok "ubi_r$bank now $(vol_bytes "$grow") bytes"
 fi
 
@@ -306,7 +357,9 @@ ok "sw_version$bank=$new_ver"
 # NijikaWrt boot resets it (preinit, /lib/preinit/75_nijika_rootfs_data).
 
 data=$(vol_dev rootfs_data)
-if [ -z "$data" ]; then
+if [ -n "$drop" ]; then
+	ok "OpenWrt overlay removed above, rootfs_data is created empty on first boot (factory install)"
+elif [ -z "$data" ]; then
 	skip "no OpenWrt overlay yet, rootfs_data is created on first boot"
 else
 	step "marking OpenWrt overlay $data for reset"

@@ -4,9 +4,8 @@
 # Dry-run of the factory installer (firmware/fwu.sh) on a PC.
 #
 # Runs the fwu.sh shipped in the factory image against stubbed stock tools
-# (nv, ubiupdatevol, mount, diag) and a fake UBI sysfs, through the
-# situations the stock web upgrade
-# can hit. Nothing touches real flash. Tools come from busybox; the script
+# (nv, ubiupdatevol, ubirsvol, ubirmvol, mount, diag) and a fake UBI sysfs,
+# through the situations the stock web upgrade can hit. Nothing touches real flash. Tools come from busybox; the script
 # itself runs under the host POSIX sh, because busybox ash prefers its own
 # applets (mount) over the stubs in PATH.
 #
@@ -54,6 +53,18 @@ for d in "$SIM"/sys/ubi0_*; do
 done
 exit 1
 EOF
+cat > "$W/bin/ubirmvol" <<'EOF'
+#!/bin/sh
+# ubirmvol /dev/ubi0 -N <name>: its erase blocks become free
+for d in "$SIM"/sys/ubi0_*; do
+	[ "$(cat "$d/name")" = "$3" ] || continue
+	echo $(( $(cat "$SIM/sys/ubi0/avail_eraseblocks") + $(cat "$d/reserved_ebs" 2>/dev/null || echo 0) )) > "$SIM/sys/ubi0/avail_eraseblocks"
+	rm -rf "$d"
+	echo "ubirmvol $1 -N $3" >> "$SIM/changes"
+	exit 0
+done
+exit 1
+EOF
 cat > "$W/bin/mount" <<'EOF'
 #!/bin/sh
 [ "$SIM_MOUNT" = ok ] || exit 1
@@ -73,7 +84,7 @@ case "$*" in
 		awk -v p="$5" -v r="${9}" '$1 == p { printf "Port %s Page 0 Register %s: 0x%s\n", p, r, (r == 2 ? $2 : $3) }' "$SIM/phy" ;;
 esac
 EOF
-chmod +x "$W/bin/nv" "$W/bin/ubiupdatevol" "$W/bin/ubirsvol" "$W/bin/mount" "$W/bin/umount" "$W/bin/diag"
+chmod +x "$W/bin/nv" "$W/bin/ubiupdatevol" "$W/bin/ubirsvol" "$W/bin/ubirmvol" "$W/bin/mount" "$W/bin/umount" "$W/bin/diag"
 
 # the installer exactly as shipped (device block filled in by mkfw.sh)
 tar -xOf "$IMG" fwu.sh > "$W/fwu.sh" || { echo "no fwu.sh in $IMG"; exit 1; }
@@ -121,6 +132,7 @@ scenario() {
 	if [ "$overlay" = yes ]; then
 		mkdir -p "$SIM/sys/ubi0_120"
 		echo rootfs_data > "$SIM/sys/ubi0_120/name"
+		echo "${SIM_DATA_EBS:-260}" > "$SIM/sys/ubi0_120/reserved_ebs"
 	fi
 
 	if [ "$root" = - ]; then
@@ -171,6 +183,9 @@ run() {
 		11) SIM_PHY=none scenario "11. switch PHY IDs not readable (no diag)" 0 31:11 1 "$STOCK" no fail ;;
 		12) scenario "12. rootfs volumes of 25 MiB (B1 stock layout): target grown, then written" 0 31:11 1 "$STOCK" no fail 26284032 ;;
 		13) scenario "13. running stock firmware older than the minimum" 0 31:11 1 "$(echo "$STOCK" | sed 's/_V\([0-9]*\)\.[0-9.]*/_V\1.0.0/')" no fail ;;
+		14) SIM_AVAIL=8 scenario "14. 25 MiB rootfs volumes, free space held by an earlier overlay: overlay removed, target grown" 1 31:8 0 "$STOCK" yes ok 26284032 ;;
+		15) SIM_AVAIL=40 scenario "15. 25 MiB rootfs volumes, free space for the image only: target grown to the image size" 0 31:11 1 "$STOCK" no fail 26284032 ;;
+		16) SIM_AVAIL=8 SIM_DATA_EBS=20 scenario "16. rootfs larger than the target volume, free space and overlay too small: refused" 1 31:8 0 "$STOCK" yes ok 16777216 ;;
 	esac
 }
 
@@ -179,5 +194,5 @@ echo
 if [ $# -gt 0 ]; then
 	for s in "$@"; do run "$s"; done
 else
-	for s in 1 2 3 4 5 6 7 8 9 10 11 12 13; do run "$s"; done
+	for s in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16; do run "$s"; done
 fi

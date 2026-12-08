@@ -109,12 +109,16 @@ fw_check() {
 # fw_check_size IMAGE: dtb, kernel and rootfs against the volumes of the bank
 # fw_flash writes (the inactive one). A rootfs volume that is too small (the
 # stock layout of some units: ubi_r0/ubi_r1 26284032 bytes, 207 LEBs, while
-# pfl_rootfs*_sz is 0x4600000) is grown to NIJIKA_ROOTFS_MAX by fw_flash when
-# the free erase blocks allow it, as the factory installer does (fwu.sh).
-# Sets FW_GROW to the volume name to grow, or empty.
+# pfl_rootfs*_sz is 0x4600000) is grown by fw_flash, as the factory installer
+# does (fwu.sh), to the first of these sizes the free erase blocks allow:
+# NIJIKA_ROOTFS_MAX, the image size plus 8 MiB, the image size. The overlay
+# rootfs_data is in use here and keeps its erase blocks.
+# Sets FW_GROW to the volume name to grow and FW_GROW_SIZE to its new size,
+# or both empty.
 fw_check_size() {
-	local img="$1" bank m size vol limit leb free need max="${NIJIKA_ROOTFS_MAX:-}"
+	local img="$1" bank m size vol limit leb free need have fit room t max="${NIJIKA_ROOTFS_MAX:-}"
 	FW_GROW=""
+	FW_GROW_SIZE=""
 	case "$(running_bank)" in
 		0) bank=1 ;;
 		1) bank=0 ;;
@@ -129,13 +133,20 @@ fw_check_size() {
 			leb=$(cat /sys/class/ubi/ubi0/eraseblock_size 2>/dev/null)
 			free=$(cat /sys/class/ubi/ubi0/avail_eraseblocks 2>/dev/null)
 			if [ -n "$leb" ] && [ "$leb" -gt 0 ] && [ -n "$free" ]; then
-				need=$(( (max + leb - 1) / leb - (limit + leb - 1) / leb ))
-				if [ "$need" -le "$free" ]; then
+				have=$(( (limit + leb - 1) / leb ))
+				fit=$(( (size + leb - 1) / leb * leb ))
+				room=$(( fit + 8388608 ))
+				[ "$room" -gt "$max" ] && room=$max
+				for t in $max $room $fit; do
+					need=$(( (t + leb - 1) / leb - have ))
+					[ "$need" -le "$free" ] || continue
 					FW_GROW="${m#*:}"
-					echo "'${m%%:*}' ($size bytes) does not fit ${m#*:} ($limit bytes): ${m#*:} is grown to $max bytes ($need of $free free erase blocks)"
-					continue
-				fi
-				echo "'${m%%:*}' ($size bytes) does not fit ${m#*:} ($limit bytes); growing it to $max bytes needs $need free erase blocks, $free available"
+					FW_GROW_SIZE=$t
+					echo "'${m%%:*}' ($size bytes) does not fit ${m#*:} ($limit bytes): ${m#*:} is grown to $t bytes ($need of $free free erase blocks)"
+					continue 2
+				done
+				need=$(( fit / leb - have ))
+				echo "'${m%%:*}' ($size bytes) does not fit ${m#*:} ($limit bytes); growing it needs $need free erase blocks, $free available"
 				return 1
 			fi
 		fi
@@ -237,8 +248,8 @@ fw_flash() {
 	# a too small rootfs volume (fw_check_size): grow it first; the volume
 	# keeps its id, so root=31:8 / 31:11 stays valid
 	if [ "$FW_GROW" = "ubi_r$target" ]; then
-		echo "growing ubi_r$target to $NIJIKA_ROOTFS_MAX bytes"
-		"$RTK_GLIBC" "$RTK/bin/ubirsvol" /dev/ubi0 -N "ubi_r$target" -s "$NIJIKA_ROOTFS_MAX" || {
+		echo "growing ubi_r$target to $FW_GROW_SIZE bytes"
+		"$RTK_GLIBC" "$RTK/bin/ubirsvol" /dev/ubi0 -N "ubi_r$target" -s "$FW_GROW_SIZE" || {
 			echo "growing ubi_r$target failed"
 			return 1
 		}
