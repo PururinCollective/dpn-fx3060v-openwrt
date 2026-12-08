@@ -35,6 +35,11 @@
  *   BSS colouring is not in the stock configuration: nijika.wifi
  *   bss_color_<radio>, added to hostapd's config by /rtk/bin/hostapd.
  *   TWT: not available (the driver core reports no TWT support).
+ *   EasyMesh agent: the controller sets channel and width of both radios
+ *   (Channel Selection Request: map_agent runs map_reinit -b, sysconf
+ *   multi_ap_set_band writes AUTO_CHANNEL, CHANNEL and CHANNELWIDTH to
+ *   flash). A value set here is overwritten when the agent joins the
+ *   controller again, so the page shows them read-only.
  *   Band steering (WIFI_STA_CONTROL: bit 0 on, bit 1 prefer 2.4 GHz) only
  *   works when both main SSIDs have the same name and security
  *   (rtk_wlan_get_band_steering_status); the stock stack turns it off
@@ -137,6 +142,7 @@ return view.extend({
 
 	render: function(data) {
 		var em = data[1] || {}, view = this, m, s, o;
+		var agent = em.role == 'agent';
 
 		m = new form.Map('rtk', _('WLAN Configuration'),
 			_('This page is used to configure the parameters for both radios, their SSIDs and EasyMesh, as the stock WLAN pages. Save & Apply restarts the WLAN (a few seconds without wireless).'));
@@ -176,13 +182,17 @@ return view.extend({
 					uci.set('rtk', 'mib', r.ofdma, '0');
 			};
 
-			o = s.taboption('radio', form.ListValue, '_chan', _('Channel'));
+			o = s.taboption('radio', form.ListValue, '_chan', _('Channel'),
+				agent ? _('EasyMesh agent: the channel and the channel width are set by the EasyMesh controller. Change them on the controller.') : null);
+			o.readonly = agent;
 			o.value('0', _('Auto'));
 			r.channels.forEach(function(c) { o.value(String(c)); });
 			o.cfgvalue = function() {
 				return uci.get('rtk', 'mib', r.auto) == '1' ? '0' : (uci.get('rtk', 'mib', r.chan) || '0');
 			};
 			o.write = function(sid, val) {
+				if (agent)
+					return;
 				uci.set('rtk', 'mib', r.auto, val == '0' ? '1' : '0');
 				if (val != '0')
 					uci.set('rtk', 'mib', r.chan, val);
@@ -190,6 +200,10 @@ return view.extend({
 			o.remove = function() {};
 
 			o = mibOption(s, 'radio', form.ListValue, r.width, _('Channel width'));
+			if (agent) {
+				o.readonly = true;
+				o.write = function() {};
+			}
 			r.widths.forEach(function(w) { o.value(w[0], w[1]); });
 			var cw = uci.get('rtk', 'mib', r.width);
 			if (cw != null && !r.widths.some(function(w) { return w[0] == cw; }))
