@@ -22,6 +22,32 @@
  */
 
 var callBoard = rpc.declare({ object: 'system', method: 'board' });
+var callRelease = rpc.declare({ object: 'nijika', method: 'release' });
+
+/*
+ * "NijikaWrt r69 (26/12/08)": revision and build date (UTC, yy/mm/dd) of
+ * /etc/nijika_release. The board release of procd comes from
+ * /usr/lib/os-release and names OpenWrt only.
+ */
+function releaseText(rel, board) {
+	var d = /^\d\d(\d\d)-(\d\d)-(\d\d)/.exec(rel.build_date || '');
+
+	if (!rel.revision)
+		return String((board.release || {}).description || 'NijikaWrt').split(' / ')[0];
+
+	return (rel.distro || 'NijikaWrt') + ' ' + rel.revision +
+		(d ? ' (' + d[1] + '/' + d[2] + '/' + d[3] + ')' : '');
+}
+
+function releaseTitle(rel) {
+	var t = [];
+
+	if (rel.codename) t.push(rel.codename);
+	if (rel.githash) t.push('git ' + rel.githash);
+	if (rel.openwrt) t.push('OpenWrt ' + rel.openwrt);
+	if (rel.build_date) t.push(_('Build Time') + ': ' + rel.build_date);
+	return t.join(', ');
+}
 
 var RX_LO = -36, RX_HI = -5;		/* domain of the RX bar, dBm */
 var RX_OK_LO = -27, RX_OK_HI = -8;	/* class B+ -28..-8 dBm, 1 dB margin at the low end */
@@ -148,7 +174,7 @@ function rate(bps) {
 var card = {
 	wrap: null, rows: null, art: null, prev: null, rx: null, tx: null,
 
-	build: function(board) {
+	build: function(board, rel) {
 		function row(key, label) {
 			var dot = E('span', { 'class': 'nj-dot none' }), val = E('span', {}, [ '-' ]);
 			var lbl = E('div', { 'class': 'nj-l' }, [ label ]), sub = E('div', { 'class': 'nj-s' }, [ ' ' ]);
@@ -189,8 +215,7 @@ var card = {
 			E('div', { 'class': 'nj-vals' }, [ R.state.node, R.rx.node, R.tx.node, R.temp.node, R.wan.node, R.traffic.node ]),
 			E('div', { 'class': 'nj-foot' }, [
 				E('span', { 'class': 'nj-brand' }, [
-					/* DISTRIB_DESCRIPTION: "NijikaWrt r47 / OpenWrt 25.12.5 r..." */
-					E('b', {}, [ String((board.release || {}).description || 'NijikaWrt').split(' / ')[0] ]), '·',
+					E('b', { title: releaseTitle(rel) }, [ releaseText(rel, board) ]), '·',
 					E('a', { href: L.url('admin/nijika/status') }, [ _('ONT Status') + ' ›' ]), '·',
 					E('a', { href: L.url('admin/nijika/provision') }, [ _('OLT Provision') + ' ›' ]), '·',
 					E('a', { href: L.url('admin/network/ponwan') }, [ _('PON WAN') + ' ›' ]) ]),
@@ -308,7 +333,8 @@ return baseclass.extend({
 			L.resolveDefault(nc.callStatus(), {}),
 			nc.wanStatus(),
 			nc.netDevices(),
-			card.wrap ? null : L.resolveDefault(callBoard(), {})
+			card.wrap ? null : L.resolveDefault(callBoard(), {}),
+			card.wrap ? null : L.resolveDefault(callRelease(), {})
 		]);
 	},
 
@@ -318,7 +344,7 @@ return baseclass.extend({
 			return E('em', {}, st.error);
 
 		if (!card.wrap)
-			card.build(data[3] || {});
+			card.build(data[3] || {}, data[4] || {});
 		card.update(st, data[1] || [], data[2] || {});
 		/* the same node every poll, inserted only when not in the page yet */
 		return card.wrap.isConnected ? null : card.wrap;

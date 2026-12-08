@@ -1034,6 +1034,21 @@ m_ddns_update() {
 	json_dump
 }
 
+# --- Release (Status > Overview, Fibre card) -------------------------------
+
+# /etc/nijika_release, sourced by common.sh. procd reads the board release
+# from /usr/lib/os-release, which names OpenWrt only.
+m_release() {
+	json_init
+	json_add_string distro "${NIJIKA_DISTRO:-NijikaWrt}"
+	json_add_string revision "${NIJIKA_REVISION:-}"
+	json_add_string codename "${NIJIKA_CODENAME:-}"
+	json_add_string githash "${NIJIKA_GITHASH:-}"
+	json_add_string build_date "${NIJIKA_BUILD_DATE:-}"
+	json_add_string openwrt "${NIJIKA_OPENWRT:-}"
+	json_dump
+}
+
 # --- CPU clock (NijikaWrt > Settings) ---------------------------------------
 
 m_cpu_status() {
@@ -1291,7 +1306,8 @@ case "$1" in
 	"wg_status": {},
 	"wg_keys": { "private_key": "str" },
 	"wg_client": { "section": "str" },
-	"cpu_status": {}
+	"cpu_status": {},
+	"release": {}
 }
 EOF
 		;;
@@ -1338,6 +1354,7 @@ EOF
 			wg_keys) m_wg_keys "$input" ;;
 			wg_client) m_wg_client "$input" ;;
 			cpu_status) m_cpu_status ;;
+			release) m_release ;;
 			*) err "unknown method" ;;
 		esac
 		;;

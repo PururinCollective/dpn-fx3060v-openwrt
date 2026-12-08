@@ -196,6 +196,9 @@ def nijika_call(method, args):
             st['hosts'][name] = {'id': '%016x' % i, 'result': r[0], 'message': r[1], 'ip': st['ip'],
                                  'time': str(r[2]), 'next': str(now + 240) if r[0] == 'error' else ''}
         return st
+    if method == 'release':
+        return {'distro': 'NijikaWrt', 'revision': 'r69', 'codename': '', 'githash': 'd8c996f',
+                'build_date': '2026-12-08T03:21:45Z', 'openwrt': '25.12.5'}
     if method == 'cpu_status':
         # the operating points of the stock device tree; boots at 1000 MHz
         freq = UCI['nijika'].get('cpu', {}).get('freq', 'default')
