@@ -181,7 +181,8 @@ PON, OMCI, WAN, WiFi and VoIP from the existing configuration (MIB).
   the SSIDs: on whenever both bands share name and password. BSS colouring,
   which the stock firmware leaves off, is on per radio; TWT is not
   available (the stock driver does not support it). What the WiFi stack can
-  and cannot do: [docs/WIFI.md](docs/WIFI.md).
+  and cannot do: [docs/WIFI.md](docs/WIFI.md). Router and mesh nodes
+  (EasyMesh), Quick Setup > Device Role: [docs/MESH.md](docs/MESH.md).
 * **Clean reboot**: like the stock firmware, a reboot (and sysupgrade) first
   ends the PPPoE sessions (LCP Terminate + PADT) and releases DHCP leases, so
   the ISP accepts the next login at once, and writes the stock
@@ -201,8 +202,9 @@ PON, OMCI, WAN, WiFi and VoIP from the existing configuration (MIB).
   (`uci get rtk.mib.LAN_IP_ADDR`, `uci get rtk.ATM_VC_TBL_0.vid`); a commit plus
   `reload_config` (or LuCI "Save & Apply") writes the changed options back
   with `flash set`.
-* **Quick Setup** (top menu, next to Log out): GPON serial, PLOAM, LOID,
-  PPPoE WAN (VLAN, priority, MTU, ISP presets), WiFi 2.4/5 GHz, VoIP lines 1/2.
+* **Quick Setup** (top menu, next to Log out): device role (Router or Mesh
+  Node, [docs/MESH.md](docs/MESH.md)), GPON serial, PLOAM, LOID, PPPoE WAN
+  (VLAN, priority, MTU, ISP presets), WiFi 2.4/5 GHz, VoIP lines 1/2.
 * **LuCI "PON" menu**
   * *Authentication*: LOID, PLOAM password, device type, OMCI OLT mode (the
     stock GPON Settings page).

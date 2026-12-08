@@ -15,6 +15,10 @@
  * restart_dhcp, restart_ethernet, rtk_multicast_snooping, setup_wlan_block;
  * see docs/BOA.md).
  *
+ * An EasyMesh agent (mesh node, DHCP_MODE 3): the LAN is a DHCP client of
+ * the controller LAN, set with the role (Quick Setup, Network > Wireless >
+ * EasyMesh); the DHCP mode is shown read-only.
+ *
  * The DHCP lease tab: the stock Active DHCP Clients table (dhcptbl.asp,
  * dhcpClientList: the leases of the stock DHCP server, rpcd dhcp_clients)
  * and the stock MAC-Based Assignment table (macIptbl.asp, formmacBase:
@@ -141,7 +145,11 @@ return view.extend({
 		o = s.taboption('dhcp', form.ListValue, 'DHCP_MODE', _('Mode'));
 		o.value('2', _('Server'));
 		o.value('0', _('Off'));
-		if (this.orig.DHCP_MODE != null && !/^[02]$/.test(this.orig.DHCP_MODE))
+		if (this.orig.DHCP_MODE == '3') {
+			o.value('3', _('DHCP client (mesh node)'));
+			o.readonly = true;
+			o.description = _('This unit is a mesh node (EasyMesh agent): its LAN gets its address from the controller, and its DHCP server is off. The device role is set in Quick Setup.');
+		} else if (this.orig.DHCP_MODE != null && !/^[02]$/.test(this.orig.DHCP_MODE))
 			o.value(this.orig.DHCP_MODE, this.orig.DHCP_MODE == '1' ? _('Relay (set on the stock GUI)') : _('Other (%s)').format(this.orig.DHCP_MODE));
 		o = s.taboption('dhcp', form.Value, 'LAN_DHCP_POOL_START', _('First address'),
 			_('The DHCP server deletes a static lease (DHCP lease tab) outside the pool.'));

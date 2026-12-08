@@ -255,6 +255,13 @@ def nijika_call(method, args):
         return {'role': UCI['rtk']['mib'].get('_role', 'controller'), 'pinned': UCI['rtk']['mib'].get('_role', 'controller'), 'name': UCI['rtk']['mib'].get('MAP_DEVICE_NAME', ''),
                 'backhaul': UCI['rtk']['mib'].get('_backhaul', '0'), 'running': []}
     if method == 'easymesh_set':
+        # as rpcd: an agent's LAN is a DHCP client (DHCP_MODE 3); from agent
+        # to another role the DHCP server comes back (DHCP_MODE 2)
+        mib = UCI['rtk']['mib']
+        if args.get('role') == 'agent':
+            mib['DHCP_MODE'] = '3'
+        elif mib.get('_role') == 'agent' and mib.get('DHCP_MODE') == '3':
+            mib['DHCP_MODE'] = '2'
         UCI['rtk']['mib']['_role'] = args.get('role')
         UCI['rtk']['mib']['_backhaul'] = '0' if args.get('role') == 'agent' and args.get('backhaul') == '3' else args.get('backhaul', '0')
         return {'ok': True, 'applied': ['wlan', 'lan'] if args.get('role') == 'agent' else ['wlan'], 'reboot_required': False}

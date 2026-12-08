@@ -23,7 +23,7 @@ Findings below were checked on the stock V1.1.2 binaries (libmib, hostapd,
 | 802.11r fast roaming | yes, WPA2 and WPA3 | per SSID `WLAN_FT_ENABLE`; libmib `apply_11r` (0x1fc3dc) covers encrypt 4, 6, 16, 20 and adds FT-PSK / FT-SAE (`hapd_get_wpa_key_mgmt`, 0x1fcbe8); seen in the live `wpa_key_mgmt` |
 | 802.11k / 802.11v | yes | per SSID `rm_activated`, `BssTransEnable` |
 | Band steering | only with the same SSID | `WIFI_STA_CONTROL` (bit 0 on, bit 1 prefer 2.4 GHz), `wlan_manager`; only when both main SSIDs have the same name and security (`rtk_wlan_get_band_steering_status`), libmib switches it off otherwise; the Wireless page switches it on when they match |
-| EasyMesh | yes | `MAP_CONTROLLER`; NijikaWrt pins the controller role (`nijika.vendor.easymesh`, see BOA.md); agent role for a satellite, WiFi or wired (LAN port) backhaul |
+| EasyMesh | yes | `MAP_CONTROLLER`; NijikaWrt pins the controller role (`nijika.vendor.easymesh`, see BOA.md); agent role for a satellite, WiFi or wired (LAN port) backhaul; setup in [MESH.md](MESH.md) |
 | WPS | yes | `hostapd_cli wps_pbc` / `wps_pin`, enable via the root SSID's `wsc_disabled` |
 | BSS colouring | added by NijikaWrt | not in the stock configuration (see below) |
 | TWT | **no** | not supported by the driver (see below) |

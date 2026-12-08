@@ -38,8 +38,10 @@
  *   EasyMesh agent: the controller sets channel and width of both radios
  *   (Channel Selection Request: map_agent runs map_reinit -b, sysconf
  *   multi_ap_set_band writes AUTO_CHANNEL, CHANNEL and CHANNELWIDTH to
- *   flash). A value set here is overwritten when the agent joins the
- *   controller again, so the page shows them read-only.
+ *   flash) and the SSIDs (AP auto-configuration: map_reinit -f writes the
+ *   SSID records). A value set here is overwritten when the agent joins
+ *   the controller again, so the page shows them read-only. Mode, transmit
+ *   power and the Advanced tab stay local to the unit.
  *   Band steering (WIFI_STA_CONTROL: bit 0 on, bit 1 prefer 2.4 GHz) only
  *   works when both main SSIDs have the same name and security
  *   (rtk_wlan_get_band_steering_status); the stock stack turns it off
@@ -117,6 +119,14 @@ function mibOption(s, tab, cls, key, title, descr) {
 	return o;
 }
 
+/* a field the EasyMesh controller sets on an agent: shown, not saved */
+function controllerSet(o) {
+	o.readonly = true;
+	o.write = function() {};
+	o.remove = function() {};
+	return o;
+}
+
 /* a field that is not saved with the form (buttons act on their own) */
 function unsaved(o) {
 	o.write = function() {};
@@ -160,6 +170,13 @@ return view.extend({
 			s.tab('wps', _('WPS'));
 
 			/* Radio */
+			if (agent) {
+				o = s.taboption('radio', form.DummyValue, '_agent', _('EasyMesh agent'));
+				o.cfgvalue = function() {
+					return _('The channel, the channel width and the SSIDs of this unit are set by the EasyMesh controller. Change them on the controller.');
+				};
+			}
+
 			o = s.taboption('radio', form.Flag, '_on', _('Enable'), _('Off: the radio and all its SSIDs.'));
 			o.rmempty = false;
 			o.cfgvalue = function(sid) { return uci.get('rtk', sid, 'wlanDisabled') == '1' ? '0' : '1'; };
@@ -182,28 +199,24 @@ return view.extend({
 					uci.set('rtk', 'mib', r.ofdma, '0');
 			};
 
-			o = s.taboption('radio', form.ListValue, '_chan', _('Channel'),
-				agent ? _('EasyMesh agent: the channel and the channel width are set by the EasyMesh controller. Change them on the controller.') : null);
-			o.readonly = agent;
+			o = s.taboption('radio', form.ListValue, '_chan', _('Channel'));
 			o.value('0', _('Auto'));
 			r.channels.forEach(function(c) { o.value(String(c)); });
 			o.cfgvalue = function() {
 				return uci.get('rtk', 'mib', r.auto) == '1' ? '0' : (uci.get('rtk', 'mib', r.chan) || '0');
 			};
 			o.write = function(sid, val) {
-				if (agent)
-					return;
 				uci.set('rtk', 'mib', r.auto, val == '0' ? '1' : '0');
 				if (val != '0')
 					uci.set('rtk', 'mib', r.chan, val);
 			};
 			o.remove = function() {};
+			if (agent)
+				controllerSet(o);
 
 			o = mibOption(s, 'radio', form.ListValue, r.width, _('Channel width'));
-			if (agent) {
-				o.readonly = true;
-				o.write = function() {};
-			}
+			if (agent)
+				controllerSet(o);
 			r.widths.forEach(function(w) { o.value(w[0], w[1]); });
 			var cw = uci.get('rtk', 'mib', r.width);
 			if (cw != null && !r.widths.some(function(w) { return w[0] == cw; }))
@@ -339,7 +352,11 @@ return view.extend({
 				return /^(4|6|16|20)$/.test(uci.get('rtk', sid, 'encrypt')) ? _('on') : _('on (needs WPA2/WPA3)');
 			};
 
-			ss.children.forEach(function(c) { c.retain = true; });
+			ss.children.forEach(function(c) {
+				c.retain = true;
+				if (agent)
+					controllerSet(c);
+			});
 
 			/* Advanced */
 			o = mibOption(s, 'advanced', form.Flag, r.ofdma, _('OFDMA'),
