@@ -199,6 +199,15 @@ config announce 'announce'
 	# description). Not set: the LAN ports of the device profile.
 	#list port 'eth0.2=LAN1'
 
+config cpu 'cpu'
+	# CPU clock of the four cores (LuCI: NijikaWrt > Settings, CLI: nijika
+	# cpu): 'default' = the boot speed (1000 MHz), or one of the speeds of
+	# the stock device tree in MHz: 400 625 700 800 900 1000 1100 1200
+	# (`nijika cpu` lists them). The core voltage is the same at every
+	# speed and nothing slows the CPU down when it is hot. A speed above the
+	# boot speed must run for 5 minutes, or the next boot sets 'default'.
+	option freq 'default'
+
 config ui 'ui'
 	# Developer options: show expert pages in LuCI (PON > ONT Identity)
 	option developer '0'

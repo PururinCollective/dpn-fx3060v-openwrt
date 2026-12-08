@@ -196,6 +196,12 @@ def nijika_call(method, args):
             st['hosts'][name] = {'id': '%016x' % i, 'result': r[0], 'message': r[1], 'ip': st['ip'],
                                  'time': str(r[2]), 'next': str(now + 240) if r[0] == 'error' else ''}
         return st
+    if method == 'cpu_status':
+        # the operating points of the stock device tree; boots at 1000 MHz
+        freq = UCI['nijika'].get('cpu', {}).get('freq', 'default')
+        cur = 1000 if freq == 'default' else int(freq)
+        return {'supported': True, 'setting': freq, 'cur': cur, 'boot': 1000, 'governor': 'userspace',
+                'trial': cur > 1000, 'available': [400, 625, 700, 800, 900, 1000, 1100, 1200], 'temp': 52.4}
     if method == 'wg_status':
         now = int(time.time())
         pk = [v.get('public_key') for v in UCI['nijika'].values() if v.get('.type') == 'wireguard_peer']
@@ -269,6 +275,7 @@ UCI = {'nijika': {
             'http3': '0', 'timeout': '10', 'ipv6_disabled': '0', 'refuse_any': '0'},
     'firewall': {'.type': 'firewall', '.name': 'firewall', '.anonymous': False, 'spi_ipv4': 'off', 'spi_ipv6': 'off'},
     'ui': {'.type': 'ui', '.name': 'ui', '.anonymous': False, 'developer': '0'},
+    'cpu': {'.type': 'cpu', '.name': 'cpu', '.anonymous': False, 'freq': 'default'},
     'announce': {'.type': 'announce', '.name': 'announce', '.anonymous': False, 'lldp': '1', 'mndp': '1'},
     'wifi': {'.type': 'wifi', '.name': 'wifi', '.anonymous': False, 'bss_color_wlan0': '1', 'bss_color_wlan1': '1'},
     'ddns': {'.type': 'ddns', '.name': 'ddns', '.anonymous': False, 'enabled': '1', 'interface': 'auto',

@@ -238,6 +238,7 @@ return baseclass.extend({
 	callQosGet: rpc.declare({ object: 'nijika', method: 'qos_get' }),
 	callQosSet: rpc.declare({ object: 'nijika', method: 'qos_set', params: [ 'mib', 'queues', 'dqueues', 'rules', 'tc' ] }),
 	callWanStatus: rpc.declare({ object: 'nijika', method: 'wan_status', expect: { wans: [] } }),
+	callCpuStatus: rpc.declare({ object: 'nijika', method: 'cpu_status' }),
 	callNetDevices: rpc.declare({ object: 'luci-rpc', method: 'getNetworkDevices', expect: { '': {} } }),
 	callDdnsStatus: rpc.declare({ object: 'nijika', method: 'ddns_status' }),
 	callDdnsUpdate: rpc.declare({ object: 'nijika', method: 'ddns_update' }),

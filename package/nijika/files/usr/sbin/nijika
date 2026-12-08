@@ -677,6 +677,26 @@ nijika_announce() {
 	echo "Service     : $(pidof nbannounce >/dev/null && echo running || echo stopped) (nijika-announce)"
 }
 
+# CPU clock (nijika-cpufreq)
+nijika_cpu() {
+	local f=/usr/libexec/nijika/cpufreq
+	case "$1" in
+		''|status|show) ;;
+		default|[0-9]*)
+			"$f" valid "$1" || {
+				echo "not a supported speed: $1 (MHz, see: nijika cpu)"
+				return 1
+			}
+			uci set nijika.cpu=cpu
+			uci set nijika.cpu.freq="$1"
+			uci commit nijika
+			"$f" apply || return 1
+			;;
+		*) echo "usage: nijika cpu [<MHz>|default]"; return 1 ;;
+	esac
+	"$f" show
+}
+
 # /etc/config/rtk mirrors the stock configuration (uci-mirror)
 nijika_uci() {
 	case "$1" in
@@ -761,6 +781,9 @@ System
   announce [on|off|lldp on|off|mndp on|off|once]
                                   LLDP and MikroTik MNDP neighbor
                                   announcements out of the LAN ports
+  cpu [<MHz>|default]             CPU clock: status, or set it (400-1200 MHz,
+                                  default: the boot speed; a speed above it
+                                  is kept only after 5 minutes at it)
   uci [sync|diff]                 /etc/config/rtk = stock config as UCI:
                                   uci get rtk.mib.LAN_IP_ADDR,
                                   uci set ...; uci commit rtk; reload_config
@@ -800,6 +823,7 @@ case "$CMD" in
 	apply) nijika_apply "$@" ;;
 	doh) nijika_doh "$@" ;;
 	announce) nijika_announce "$@" ;;
+	cpu) nijika_cpu "$@" ;;
 	reset) nijika_reset "$@" ;;
 	banner) NIJIKA_BANNER_FORCE=1 exec /usr/libexec/nijika/banner ;;
 	version|-v|--version) nijika_version ;;

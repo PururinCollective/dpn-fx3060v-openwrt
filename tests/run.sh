@@ -6,7 +6,7 @@
 #   tests/run.sh                 every group
 #   tests/run.sh parsers fwu     some groups
 #
-# Groups: syntax json lint origin banks parsers wrapper ucimirror spi lanmgmt apply qos dhcpstatic easymesh wifi ddns wireguard announce kmod helpers stockshell bootenv fwu banner theme
+# Groups: syntax json lint origin banks parsers wrapper ucimirror spi lanmgmt apply qos dhcpstatic easymesh wifi ddns wireguard announce cpufreq kmod helpers stockshell bootenv fwu banner theme
 # Needs busybox (the router's shell and awk) and python3 (JSON checks).
 # `fwu` needs a factory image in bin/ (./build.sh). Fixtures in
 # tests/fixtures/ are real A1 captures (tools/probe.sh, tools/omci-capture.sh)
@@ -1706,7 +1706,7 @@ PYEOF
 		grep -q \"^DEVICE_LAN_PORTS='eth0.2=LAN1 \" '$TOP/devices/dpn-fx3060v-a1/device.conf' &&
 		grep -q 'NIJIKA_LAN_PORTS=.\${DEVICE_LAN_PORTS' '$TOP/scripts/build-rootfs.sh'"
 	check "service enabled, settings kept on upgrade (uci-defaults)" sh -c "
-		grep -q 'nijika-wireguard nijika-announce; do' '$TOP/scripts/assemble.sh' &&
+		grep -q '^for svc in .* nijika-announce[ ;]' '$TOP/scripts/assemble.sh' &&
 		grep -q 'nijika.announce.lldp=' '$TOP/package/nijika-base/files/etc/uci-defaults/90-nijika-defaults' &&
 		grep -q \"option lldp '1'\" '$TOP/package/nijika-base/files/etc/config/nijika'"
 	if [ -f "$st/usr/libexec/nijika/nbannounce" ]; then
@@ -1720,12 +1720,141 @@ PYEOF
 	fi
 }
 
+# --------------------------------------------------------------- cpufreq
+
+# /usr/libexec/nijika/cpufreq on a fake cpufreq sysfs: the userspace governor
+# of the stock kernel (scaling_cur_freq follows scaling_setspeed), the speeds
+# of the stock device tree, the trial marker of a speed above the boot speed.
+t_cpufreq() {
+	echo "cpufreq (CPU clock, nijika.cpu.freq)"
+	local D="$W/cpufreq" P
+	P="$D/sys/policy0"
+	mkdir -p "$D/bin" "$P"
+	cat > "$D/bin/uci" <<UCI
+#!/bin/sh
+[ "\$1" = -q ] && shift
+case "\$1" in
+	get) sed -n "s/^\$2=//p" "$D/uci" | grep . ;;
+	set) k=\${2%%=*}; grep -v "^\$k=" "$D/uci" > "$D/uci.t"; echo "\$2" >> "$D/uci.t"; mv "$D/uci.t" "$D/uci" ;;
+esac
+exit 0
+UCI
+	chmod +x "$D/bin/uci"
+	# busybox sh runs its own logger applet: the log goes to a file
+	sed -e "s|^SYS=.*|SYS=$P|" -e "s|logger -t nijika-cpufreq|echo >> $D/log|" -e "s|^TEMP=.*|TEMP=$D/sys/temp|" -e "s|^STATE=.*|STATE=$D/run|" \
+		-e "s|^TRIAL=.*|TRIAL=$D/trial|" -e "s|^TRIAL_SECS=.*|TRIAL_SECS=1|" \
+		"$TOP/package/nijika/files/usr/libexec/nijika/cpufreq" > "$D/cpufreq"
+	cf() { PATH="$D/bin:$PATH" "$BB" sh "$D/cpufreq" "$@"; }
+	# power-on: the stock kernel's state at boot
+	boot() {
+		rm -rf "$D/run"
+		echo 400000 > "$P/cpuinfo_min_freq"; echo 1200000 > "$P/cpuinfo_max_freq"
+		echo 400000 > "$P/scaling_min_freq"; echo 1200000 > "$P/scaling_max_freq"
+		echo '1200000 1100000 1000000 900000 800000 700000 625000 400000' > "$P/scaling_available_frequencies"
+		echo userspace > "$P/scaling_available_governors"; echo userspace > "$P/scaling_governor"
+		echo 1000000 > "$P/scaling_setspeed"; ln -sf scaling_setspeed "$P/scaling_cur_freq"
+		echo 52400 > "$D/sys/temp"
+	}
+	setf() { echo "nijika.cpu.freq=$1" > "$D/uci"; }
+
+	boot; setf default; : > "$D/log"
+	cf apply boot
+	check "default: the boot speed kept, nothing written to the overlay" sh -c "
+		[ \$(cat '$P/scaling_setspeed') = 1000000 ] && [ \$(cat '$D/run/boot') = 1000000 ] && [ ! -e '$D/trial' ] &&
+		grep -q 'CPU clock 1000 MHz' '$D/log'"
+	setf 800
+	cf apply
+	check "800 MHz: set at once (below the boot speed: no trial)" sh -c "
+		[ \$(cat '$P/scaling_setspeed') = 800000 ] && [ ! -e '$D/trial' ]"
+	setf default
+	cf apply
+	check "back to default: the recorded boot speed" sh -c "[ \$(cat '$P/scaling_setspeed') = 1000000 ]"
+	setf 1200
+	cf apply
+	check "1200 MHz: set, trial marker written" sh -c "
+		[ \$(cat '$P/scaling_setspeed') = 1200000 ] && [ \$(cat '$D/trial') = 1200 ]"
+	cf apply boot
+	check "service restart during the trial: no revert" sh -c "
+		[ \$(cat '$P/scaling_setspeed') = 1200000 ] && grep -qx 'nijika.cpu.freq=1200' '$D/uci'"
+	sleep 2
+	check "trial marker removed after TRIAL_SECS at the speed" sh -c "[ ! -e '$D/trial' ]"
+
+	# hang at 1200 MHz before the trial ends, then power-on
+	echo 1200 > "$D/trial"; boot; setf 1200; : > "$D/log"
+	cf apply boot
+	check "boot after a failed trial: boot speed, setting back to default" sh -c "
+		[ \$(cat '$P/scaling_setspeed') = 1000000 ] && grep -qx 'nijika.cpu.freq=default' '$D/uci' &&
+		[ ! -e '$D/trial' ] && grep -q 'did not run for' '$D/log'"
+	boot; setf 1200
+	cf apply boot
+	check "boot after a good trial: 1200 MHz, a new trial" sh -c "
+		[ \$(cat '$P/scaling_setspeed') = 1200000 ] && [ -e '$D/trial' ]"
+	sleep 2
+
+	boot; setf 1500; : > "$D/log"
+	cf apply boot
+	check "1500 MHz (not in the device tree): refused, boot speed" sh -c "
+		[ \$(cat '$P/scaling_setspeed') = 1000000 ] && grep -q 'not a supported speed' '$D/log'"
+	check "valid: 1100 and default yes, 1500 and 1.2 no" sh -c "
+		PATH='$D/bin':\$PATH; '$BB' sh '$D/cpufreq' valid 1100 && '$BB' sh '$D/cpufreq' valid default &&
+		! '$BB' sh '$D/cpufreq' valid 1500 && ! '$BB' sh '$D/cpufreq' valid 1.2"
+
+	boot; echo performance > "$P/scaling_governor"; echo 'performance userspace' > "$P/scaling_available_governors"; setf 900
+	cf apply boot
+	check "another governor: switched to userspace" sh -c "
+		[ \$(cat '$P/scaling_governor') = userspace ] && [ \$(cat '$P/scaling_setspeed') = 900000 ]"
+
+	boot; setf 1100
+	cf json > "$D/json"
+	pyjson "json: status for LuCI (rpcd cpu_status)" "$D/json" \
+		"d['supported'] and d['cur'] == 1000 and d['boot'] == 1000 and d['setting'] == '1100' and d['available'][0] == 1200 and len(d['available']) == 8 and d['temp'] == 52.4 and not d['trial']"
+	rm -rf "$P"
+	check "no cpufreq in the kernel: apply does nothing, json says so" sh -c "
+		PATH='$D/bin':\$PATH; '$BB' sh '$D/cpufreq' apply boot &&
+		[ \"\$('$BB' sh '$D/cpufreq' json)\" = '{\"supported\":false}' ]"
+
+	check "service enabled, setting kept on upgrade, LuCI and ACL wired" sh -c "
+		grep -q '^for svc in .* nijika-cpufreq[ ;]' '$TOP/scripts/assemble.sh' &&
+		grep -q \"set nijika.cpu.freq='default'\" '$TOP/package/nijika-base/files/etc/uci-defaults/90-nijika-defaults' &&
+		grep -q \"option freq 'default'\" '$TOP/package/nijika-base/files/etc/config/nijika' &&
+		grep -q '\"cpu_status\"' '$TOP/package/luci-app-nijika/root/usr/share/rpcd/acl.d/luci-app-nijika.json' &&
+		grep -q 'cpu_status) m_cpu_status' '$TOP/package/luci-app-nijika/root/usr/libexec/rpcd/nijika' &&
+		grep -q 'callCpuStatus' '$TOP/package/luci-app-nijika/htdocs/luci-static/resources/view/nijika/settings.js' &&
+		grep -q 'procd_add_reload_trigger nijika' '$TOP/package/rtk-vendor/files/etc/init.d/nijika-cpufreq'"
+	# the speeds come from the stock device tree: the same list as the comment
+	if [ -f "$TOP/build/stock/dtb" ] && [ -n "$PY" ]; then
+		check "stock dtb: cpu@0 operating points 400-1200 MHz" "$PY" -I - "$TOP/build/stock/dtb" <<'EOF'
+import struct, sys
+d = open(sys.argv[1], 'rb').read()
+off_s, off_str = struct.unpack('>II', d[8:16])
+p, path = off_s, []
+while True:
+    tok, = struct.unpack('>I', d[p:p + 4]); p += 4
+    if tok == 1:
+        e = d.index(b'\0', p); path.append(d[p:e].decode()); p = (e + 4) & ~3
+    elif tok == 2:
+        path.pop()
+    elif tok == 3:
+        ln, no = struct.unpack('>II', d[p:p + 8]); p += 8; v = d[p:p + ln]; p = (p + ln + 3) & ~3
+        n = d[off_str + no:d.index(b'\0', off_str + no)].decode()
+        if path[-1:] == ['cpu@0'] and n == 'operating-points':
+            khz = [struct.unpack('>I', v[i:i + 4])[0] for i in range(0, len(v), 8)]
+            assert sorted(k // 1000 for k in khz) == [400, 625, 700, 800, 900, 1000, 1100, 1200], khz
+            sys.exit(0)
+    elif tok == 9:
+        sys.exit('no operating-points in cpu@0')
+EOF
+	else
+		skp "stock dtb operating points" "no build/stock/dtb"
+	fi
+}
+
 # ------------------------------------------------------------------- main
 
-groups="${*:-syntax json lint origin banks parsers wrapper ucimirror spi lanmgmt apply qos dhcpstatic easymesh wifi ddns wireguard announce kmod helpers stockshell bootenv fwu banner theme}"
+groups="${*:-syntax json lint origin banks parsers wrapper ucimirror spi lanmgmt apply qos dhcpstatic easymesh wifi ddns wireguard announce cpufreq kmod helpers stockshell bootenv fwu banner theme}"
 for g in $groups; do
 	case "$g" in
-		syntax|json|lint|origin|banks|parsers|wrapper|ucimirror|spi|lanmgmt|apply|qos|dhcpstatic|easymesh|wifi|ddns|wireguard|announce|kmod|helpers|stockshell|bootenv|fwu|banner|theme) "t_$g" ;;
+		syntax|json|lint|origin|banks|parsers|wrapper|ucimirror|spi|lanmgmt|apply|qos|dhcpstatic|easymesh|wifi|ddns|wireguard|announce|cpufreq|kmod|helpers|stockshell|bootenv|fwu|banner|theme) "t_$g" ;;
 		*) echo "unknown group: $g"; exit 2 ;;
 	esac
 done

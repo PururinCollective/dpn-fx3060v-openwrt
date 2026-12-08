@@ -1,0 +1,180 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+
+# CPU clock (LuCI: NijikaWrt > Settings, CLI: nijika cpu, init: nijika-cpufreq).
+#
+# The four Cortex-A55 cores share one clock. The stock kernel has the
+# cpufreq-dt driver with the userspace governor only: the clock stays at the
+# boot speed until scaling_setspeed is written. The speeds are those of the
+# operating-points table of the stock device tree (400-1200 MHz, all at the
+# same core voltage); the clock driver accepts no other value.
+#
+# nijika.cpu.freq: 'default' (the boot speed) or a speed in MHz.
+#
+# The stock thermal zone has no trip points: nothing slows the CPU down when
+# it is hot. A speed above the boot speed is applied on trial: a marker in
+# the overlay is removed after TRIAL_SECS of uptime at that speed. A boot that
+# finds the marker (the router hung or rebooted before) stays at the boot
+# speed and sets nijika.cpu.freq back to 'default'.
+#
+#   cpufreq apply [boot]   apply nijika.cpu.freq (boot: with the trial check)
+#   cpufreq show           status as text
+#   cpufreq json           status as JSON (rpcd: nijika cpu_status)
+
+SYS=/sys/devices/system/cpu/cpufreq/policy0
+TEMP=/sys/class/thermal/thermal_zone0/temp
+STATE=/var/run/nijika-cpufreq
+TRIAL=/etc/nijika-cpufreq.trial
+TRIAL_SECS=300
+
+rd() { cat "$1" 2>/dev/null; }
+log() { logger -t nijika-cpufreq "$*"; }
+
+# kHz -> MHz
+mhz() { [ -n "$1" ] && echo $(($1 / 1000)); }
+
+# Speed at boot (kHz), recorded before the first change.
+boot_khz() {
+	[ -s "$STATE/boot" ] || {
+		mkdir -p "$STATE"
+		rd "$SYS/scaling_cur_freq" > "$STATE/boot"
+	}
+	rd "$STATE/boot"
+}
+
+available() { rd "$SYS/scaling_available_frequencies"; }
+
+# Valid nijika.cpu.freq value: 'default' or an available speed in MHz.
+valid_mhz() {
+	local f
+	[ "$1" = default ] && return 0
+	case "$1" in ''|*[!0-9]*) return 1 ;; esac
+	for f in $(available); do
+		[ "$f" = "$(($1 * 1000))" ] && return 0
+	done
+	return 1
+}
+
+setting() {
+	local v
+	v=$(uci -q get nijika.cpu.freq)
+	echo "${v:-default}"
+}
+
+# Set the clock to $1 kHz.
+set_khz() {
+	local khz="$1" gov
+	gov=$(rd "$SYS/scaling_governor")
+	if [ "$gov" != userspace ] && grep -qw userspace "$SYS/scaling_available_governors" 2>/dev/null; then
+		echo userspace > "$SYS/scaling_governor" && gov=userspace
+	fi
+	# full range first: the governors clamp the speed to min..max
+	rd "$SYS/cpuinfo_max_freq" > "$SYS/scaling_max_freq"
+	rd "$SYS/cpuinfo_min_freq" > "$SYS/scaling_min_freq"
+	if [ "$gov" = userspace ]; then
+		echo "$khz" > "$SYS/scaling_setspeed"
+	else
+		# another governor: pin it with min = max
+		echo "$khz" > "$SYS/scaling_max_freq"
+		echo "$khz" > "$SYS/scaling_min_freq"
+	fi
+}
+
+trial_start() {
+	echo "$(($1 / 1000))" > "$TRIAL"
+	sync
+	( sleep "$TRIAL_SECS"; rm -f "$TRIAL"; sync ) </dev/null >/dev/null 2>&1 &
+}
+
+cmd_apply() {
+	local mode="$1" boot want khz cur
+	[ -d "$SYS" ] || { log "no cpufreq support in this kernel"; return 0; }
+	boot=$(boot_khz)
+	case "$boot" in ''|*[!0-9]*) rm -f "$STATE/boot"; log "CPU clock not readable"; return 1 ;; esac
+	want=$(setting)
+
+	if ! valid_mhz "$want"; then
+		log "nijika.cpu.freq '$want' is not a supported speed ($(for f in $(available); do printf '%s ' "$(mhz "$f")"; done)MHz): boot speed used"
+		want=default
+	fi
+	if [ "$want" = default ]; then
+		khz=$boot
+	else
+		khz=$((want * 1000))
+	fi
+
+	# the first apply after power-on (not a restart of the service)
+	[ "$mode" = boot ] && [ ! -e "$STATE/applied" ] || mode=
+	cur=$(rd "$SYS/scaling_cur_freq")
+
+	if [ "$khz" -gt "$boot" ]; then
+		if [ "$mode" = boot ] && [ -f "$TRIAL" ]; then
+			log "the last boot at $(cat "$TRIAL") MHz did not run for $TRIAL_SECS s: CPU clock back to the boot speed, nijika.cpu.freq set to default"
+			uci -q set nijika.cpu.freq=default
+			uci -q commit nijika
+			rm -f "$TRIAL"
+			sync
+			khz=$boot
+		elif [ "$mode" = boot ] || [ "$cur" != "$khz" ]; then
+			trial_start "$khz"
+		fi
+	else
+		[ -f "$TRIAL" ] && { rm -f "$TRIAL"; sync; }
+	fi
+	: > "$STATE/applied"
+
+	[ "$cur" = "$khz" ] || set_khz "$khz"
+	cur=$(rd "$SYS/scaling_cur_freq")
+	if [ "$cur" = "$khz" ]; then
+		log "CPU clock $(mhz "$cur") MHz"
+	else
+		log "CPU clock $(mhz "$cur") MHz, $(mhz "$khz") MHz requested: not accepted by the kernel"
+		return 1
+	fi
+}
+
+temp_c() {
+	local t
+	t=$(rd "$TEMP")
+	case "$t" in ''|*[!0-9-]*) return 1 ;; esac
+	printf '%d.%d' "$((t / 1000))" "$(((t < 0 ? -t : t) % 1000 / 100))"
+}
+
+cmd_show() {
+	local f list=
+	[ -d "$SYS" ] || { echo "CPU clock      : no cpufreq support in this kernel"; return 1; }
+	for f in $(available); do list="$list $(mhz "$f")"; done
+	echo "CPU clock      : $(mhz "$(rd "$SYS/scaling_cur_freq")") MHz"
+	echo "setting        : $(setting)$([ "$(setting)" = default ] || echo ' MHz')"
+	echo "boot speed     : $(mhz "$(boot_khz)") MHz"
+	echo "speeds (MHz)   :$list"
+	echo "governor       : $(rd "$SYS/scaling_governor")"
+	echo "temperature    : $(temp_c || echo n/a) C"
+	[ -f "$TRIAL" ] && echo "trial          : $(cat "$TRIAL") MHz, kept after $TRIAL_SECS s of uptime"
+	return 0
+}
+
+cmd_json() {
+	local f sep= t
+	if [ ! -d "$SYS" ]; then
+		echo '{"supported":false}'
+		return 0
+	fi
+	printf '{"supported":true,"setting":"%s","cur":%s,"boot":%s,"governor":"%s","trial":%s,"available":[' \
+		"$(setting)" "$(mhz "$(rd "$SYS/scaling_cur_freq")" || echo 0)" "$(mhz "$(boot_khz)" || echo 0)" \
+		"$(rd "$SYS/scaling_governor")" "$([ -f "$TRIAL" ] && echo true || echo false)"
+	for f in $(available); do
+		printf '%s%s' "$sep" "$(mhz "$f")"
+		sep=,
+	done
+	t=$(temp_c) || t=null
+	printf '],"temp":%s}\n' "$t"
+}
+
+case "$1" in
+	apply) cmd_apply "$2" ;;
+	show|'') cmd_show ;;
+	json) cmd_json ;;
+	valid) valid_mhz "$2" ;;
+	*) echo "usage: $0 apply [boot]|show|json|valid <MHz|default>" >&2; exit 1 ;;
+esac

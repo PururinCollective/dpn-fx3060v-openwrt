@@ -219,7 +219,7 @@ PON, OMCI, WAN, WiFi and VoIP from the existing configuration (MIB).
   * A PON card on *Status → Overview*.
 * **LuCI "Nijika" menu**
   * *Settings*: boa mode, live apply, vendor console logging, stock SPI
-    firewall, DNS over HTTPS, banner options, developer options.
+    firewall, DNS over HTTPS, banner options, CPU clock, developer options.
   * *Firmware Banks*: A/B bank status, try-once/make-default, flash an image to
     the other bank.
   * *MIB Browser*: all stock config values and chain tables, editable.
@@ -551,6 +551,7 @@ nijika mib get|set|def|all|chain      stock configuration database
 nijika boa [hidden|lan]               stock D-Link GUI on :8080: router-only or LAN
 nijika doh [on|off|url|add|del <upstream>|mode <mode>]   Secure DNS status / switch / upstreams / upstream mode
 nijika announce [on|off|lldp on|off|mndp on|off|once]   LLDP / MNDP neighbor announcements
+nijika cpu [<MHz>|default]            CPU clock status / set it (400-1200 MHz)
 nijika uci [sync|diff]                /etc/config/rtk against the stock flash
 nijika apply wan [n]|firewall|lan|dhcp|wlan|voip|gpon   apply the stock config to the running stack
 nijika wan [list|delete <#>]          stock WAN connections (PON_<n>); delete one
@@ -600,6 +601,7 @@ nijika banner | version | rtk [cmd]
 | `announce.lldp` | `1` | LLDP out of each LAN port (NijikaWrt > Settings, `nijika announce lldp on\|off`) |
 | `announce.mndp` | `1` | MikroTik MNDP out of each LAN port (`nijika announce mndp on\|off`) |
 | `announce.port` | not set | ports, `dev` or `dev=label` (LLDP port description); not set: the LAN ports of the device profile (`DEVICE_LAN_PORTS`) |
+| `cpu.freq` | `default` | CPU clock of the four cores (NijikaWrt > Settings, `nijika cpu`): `default` (the boot speed) or 400, 625, 700, 800, 900, 1000, 1100, 1200 (MHz, the operating points of the stock device tree, all at the same core voltage, no thermal limit); a speed above the boot speed must run for 5 minutes, or the next boot sets `default` |
 | `uci.tables` | `ATM_VC_TBL WLAN_MBSSIB_TBL WLAN1_MBSSIB_TBL` | chain tables mirrored into `/etc/config/rtk` |
 | `firewall.spi_ipv4` | `off` | stock *IPv4 SPI Firewall*, pinned at boot: `off` (allow both ways), `on` (stock: drop new incoming), `keep` (whatever the stock GUI set) |
 | `firewall.spi_ipv6` | `off` | the same for IPv6 (`off`: LAN devices reachable over IPv6) |

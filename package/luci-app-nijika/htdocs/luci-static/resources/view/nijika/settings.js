@@ -5,10 +5,17 @@
 'require form';
 'require uci';
 'require ui';
+'require nijika.common as nc';
 
 return view.extend({
-	render: function() {
+	load: function() {
+		return L.resolveDefault(nc.callCpuStatus(), {});
+	},
+
+	render: function(cpu) {
 		var m, s, o;
+
+		cpu = cpu || {};
 
 		m = new form.Map('nijika', _('NijikaWrt Settings'),
 			_('This page is used to configure how OpenWrt and the stock Realtek vendor stack (the <code>/rtk</code> chroot) work together.'));
@@ -117,6 +124,30 @@ return view.extend({
 			_('PON/ONT status is read from the stock tools (diag, omcicli) only when LuCI, <code>nijika info</code> or the login banner asks for it, and reused for this many seconds. Nothing polls in the background.'));
 		o.datatype = 'range(1,300)';
 		o.default = '5';
+
+		s = m.section(form.NamedSection, 'cpu', 'cpu', _('CPU Clock'),
+			_('This section is used to configure the clock of the four CPU cores (one clock for all). The speeds are those of the stock device tree; the core voltage is the same at every speed. The SoC has no thermal limit: nothing slows the CPU down when it is hot. A speed above the default must run for 5 minutes; when the router stops or restarts before, the next boot returns to the default speed. Applied at once.'));
+
+		o = s.option(form.DummyValue, '_cpu_state', _('Current clock'));
+		o.cfgvalue = function() {
+			if (!cpu.supported)
+				return _('Not supported by this kernel');
+			var t = '%d MHz'.format(cpu.cur);
+			if (cpu.temp != null)
+				t += ', ' + _('temperature %s °C').format(cpu.temp);
+			if (cpu.trial)
+				t += ', ' + _('on trial (kept after 5 minutes of uptime)');
+			return t;
+		};
+
+		o = s.option(form.ListValue, 'freq', _('CPU clock'),
+			_('Default is the speed the router boots with. Speeds above it run the CPU beyond the speed the device is shipped with and are not tested on every unit.'));
+		o.value('default', cpu.boot ? _('Default (%d MHz)').format(cpu.boot) : _('Default'));
+		(cpu.available || []).slice().sort(function(a, b) { return a - b; }).forEach(function(f) {
+			o.value(String(f), (cpu.boot && f > cpu.boot) ? _('%d MHz (above the default)').format(f) : '%d MHz'.format(f));
+		});
+		o.default = 'default';
+		o.readonly = !cpu.supported;
 
 		s = m.section(form.NamedSection, 'ui', 'ui', _('Developer options'));
 		o = s.option(form.Flag, 'developer', _('Enable'),

@@ -1034,6 +1034,12 @@ m_ddns_update() {
 	json_dump
 }
 
+# --- CPU clock (NijikaWrt > Settings) ---------------------------------------
+
+m_cpu_status() {
+	/usr/libexec/nijika/cpufreq json 2>/dev/null || err "no CPU clock status"
+}
+
 # --- WireGuard (Services > WireGuard) --------------------------------------
 
 WG=/usr/libexec/nijika/wireguard
@@ -1284,7 +1290,8 @@ case "$1" in
 	"ddns_update": {},
 	"wg_status": {},
 	"wg_keys": { "private_key": "str" },
-	"wg_client": { "section": "str" }
+	"wg_client": { "section": "str" },
+	"cpu_status": {}
 }
 EOF
 		;;
@@ -1330,6 +1337,7 @@ EOF
 			wg_status) m_wg_status ;;
 			wg_keys) m_wg_keys "$input" ;;
 			wg_client) m_wg_client "$input" ;;
+			cpu_status) m_cpu_status ;;
 			*) err "unknown method" ;;
 		esac
 		;;

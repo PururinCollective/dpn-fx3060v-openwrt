@@ -1,0 +1,25 @@
+#!/bin/sh /etc/rc.common
+# SPDX-License-Identifier: GPL-2.0-only
+
+# CPU clock (LuCI: NijikaWrt > Settings, CLI: nijika cpu): sets the speed of
+# nijika.cpu.freq at boot and when the setting changes. A speed above the
+# boot speed is kept only when the router runs at it for 5 minutes (see
+# /usr/libexec/nijika/cpufreq). Applied after the vendor stack is up.
+
+START=96
+USE_PROCD=1
+PROG=/usr/libexec/nijika/cpufreq
+
+start_service() {
+	[ -x "$PROG" ] || return 0
+	"$PROG" apply boot
+}
+
+reload_service() {
+	[ -x "$PROG" ] || return 0
+	"$PROG" apply
+}
+
+service_triggers() {
+	procd_add_reload_trigger nijika
+}
