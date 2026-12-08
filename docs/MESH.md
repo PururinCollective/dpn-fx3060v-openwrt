@@ -130,5 +130,7 @@ logread -e rtk-vendor
   channel resets itself": a channel set on the node goes back to the
   channel of the controller after a restart). Change the channel on the
   controller.
+* EasyMesh devices of other vendors, including MikroTik:
+  [MESH-INTEROP.md](MESH-INTEROP.md).
 * See [WIFI.md](WIFI.md) for the WiFi features of the stock stack and
   [BOA.md](BOA.md) for the stock configuration keys.
