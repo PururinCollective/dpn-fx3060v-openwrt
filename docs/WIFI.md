@@ -28,6 +28,7 @@ Findings below were checked on the stock V1.1.2 binaries (libmib, hostapd,
 | BSS colouring | added by NijikaWrt | not in the stock configuration (see below) |
 | TWT | **no** | not supported by the driver (see below) |
 | Superchannel | added by NijikaWrt (developer option) | the driver's channel plan with the most channels: 5 GHz 169, 173, 177, 2.4 GHz 14 (see below) |
+| Country and power limits | stock: FCC, plan `0x76` | the countries of the driver, their channels and the transmit power limits per regulation: [WIFI-COUNTRY.md](WIFI-COUNTRY.md) |
 
 ## BSS colouring
 
