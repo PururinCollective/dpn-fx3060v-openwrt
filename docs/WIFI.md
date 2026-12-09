@@ -28,7 +28,7 @@ Findings below were checked on the stock V1.1.2 binaries (libmib, hostapd,
 | BSS colouring | added by NijikaWrt | not in the stock configuration (see below) |
 | TWT | **no** | not supported by the driver (see below) |
 | Superchannel | added by NijikaWrt (developer option) | the driver's channel plan with the most channels: 5 GHz 169, 173, 177, 2.4 GHz 14 (see below) |
-| Country and power limits | stock: FCC, plan `0x76` | the countries of the driver, their channels and the transmit power limits per regulation: [WIFI-COUNTRY.md](WIFI-COUNTRY.md) |
+| Country and power limits | country set by NijikaWrt (Wireless Experimental) | the country code of each radio (NijikaWrt > Settings, default 2.4 GHz AU, 5 GHz US), the countries of the driver, their channels and the transmit power limits per regulation: [WIFI-COUNTRY.md](WIFI-COUNTRY.md) |
 
 ## BSS colouring
 
@@ -57,11 +57,14 @@ A setting in the manner of the MikroTik "superchannel" country: the radio
 uses the channels the driver knows beyond the standard plan. Not tested on
 the test unit yet.
 
-The `rtk_wifi6` driver has no country setting from libmib on this stack: the
-wiphy is self-managed (`REGULATORY_WIPHY_SELF_MANAGED`), so hostapd's
-`country_code` does not change it, and the channel list comes from the
-driver's channel plan (`/proc/net/rtk_wifi6/<if>/chan_plan`, the first line
-reads `chplan:0x76` or, for a country entry, `0x76 ...`). Writing a plan id
+The channel list comes from the `rtk_wifi6` driver's channel plan (the
+wiphy is self-managed, `REGULATORY_WIPHY_SELF_MANAGED`). libmib gives
+hostapd the flash country (`country_code=`), and hostapd sets it in the
+driver when it starts (B1 test unit: MY, read back as `ETSI    ax ac`); a
+plan written before hostapd starts may be replaced by it (not tested with
+Superchannel). The plan is shown in `/proc/net/rtk_wifi6/<if>/chan_plan`
+(the first line reads `chplan:0x76` or, for a country, the regulation, as
+`ETSI    ax ac`). Writing a plan id
 to that file sets the plan of the chip (both radios are separate chips) and
 updates the wiphy channel flags hostapd reads. The plans with the most
 channels in the driver's map (Realtek LUNA SDK, `rtw_chplan.c`):

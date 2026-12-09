@@ -25,6 +25,11 @@ set nijika.wifi.bss_color_wlan0='1'
 set nijika.wifi.bss_color_wlan1='1'
 commit nijika
 END
+uci -q get nijika.wifi.country_wlan0 >/dev/null || uci -q batch <<'END'
+set nijika.wifi.country_wlan0='US'
+set nijika.wifi.country_wlan1='AU'
+commit nijika
+END
 uci -q get nijika.vendor.easymesh >/dev/null || uci -q batch <<'END'
 set nijika.vendor.easymesh='controller'
 commit nijika

@@ -575,6 +575,7 @@ nijika banner | version | rtk [cmd]
 | `vendor.inetd` | `0` | stock telnet (port 23) |
 | `vendor.lan_mgmt` | `1` | keep TCP 22/80 open on `br0` in the stock iptables |
 | `vendor.live_apply` | `1` | apply stock config changes to the running stack like the stock GUI ([docs/BOA.md](docs/BOA.md)); `0`: wait for a reboot |
+| `wifi.country_wlan0` / `wifi.country_wlan1` | `US` / `AU` | Wireless Experimental (NijikaWrt > Settings): country code of the WiFi driver for the 5 GHz / 2.4 GHz radio, `default` = the country of the stock configuration (flash); the channel list follows it, the power regulation stays FCC ([docs/WIFI-COUNTRY.md](docs/WIFI-COUNTRY.md)) |
 | `banner.animate` | `ssh` | `always`, `ssh`, `never` (serial at 115200 is slow) |
 | `banner.color` | `auto` | `truecolor`, `256`, `16`, `none` |
 | `pon.cache_ttl` | `5` | PON status is read on demand (LuCI, `nijika info`, banner) and reused this many seconds |

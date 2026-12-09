@@ -12,6 +12,12 @@
 #                      hostapd starts (nijika.wifi.superchannel_<radio>, off
 #                      by default, set with the developer options); a change
 #                      restarts WiFi
+#   country.<radio>    country code for the rtk_wifi6 driver
+#                      (nijika.wifi.country_<radio>, default US on wlan0,
+#                      AU on wlan1, or "default" = the flash country); the
+#                      hostapd wrapper gives it to hostapd at every WiFi
+#                      start, a change is written to the driver at once
+#                      (/rtk/lib/nijika/wifi-country)
 #   stock-services boot   only write the switches (the stock stack starts
 #                         the agents later, through the wrappers)
 #   stock-services        also start or stop the running agents
@@ -47,8 +53,28 @@ for r in wlan0 wlan1; do
 	switch "superchannel.$r" "$on"
 done
 
+country_changed=0
+for r in wlan0 wlan1; do
+	if [ $r = wlan0 ]; then d=US; else d=AU; fi
+	config_get cc wifi "country_$r" "$d"
+	cc=$(echo "$cc" | tr a-z A-Z)
+	case "$cc" in [A-Z][A-Z]) ;; *) cc=default ;; esac
+	if [ "$(cat "$dir/country.$r" 2>/dev/null)" != "$cc" ]; then
+		echo "$cc" > "$dir/country.$r"
+		country_changed=1
+	fi
+done
+
 [ "$1" = boot ] && exit 0
 vendor_up || exit 0
+
+# Country changed: written to the driver at once, no WiFi restart
+if [ $country_changed = 1 ]; then
+	logger -t rtk-vendor "WiFi country: wlan0 $(cat "$dir/country.wlan0"), wlan1 $(cat "$dir/country.wlan1")"
+	for r in wlan0 wlan1; do
+		rtk /bin/sh /lib/nijika/wifi-country "$r"
+	done
+fi
 
 # BSS colouring or Superchannel changed: the hostapd wrapper applies them
 # when WiFi starts

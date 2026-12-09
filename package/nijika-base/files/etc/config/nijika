@@ -58,6 +58,16 @@ config wifi 'wifi'
 	# channel only. The radio regulations of the country of use apply.
 	option superchannel_wlan0 '0'
 	option superchannel_wlan1 '0'
+	# Wireless Experimental (NijikaWrt > Settings): country code of the
+	# rtk_wifi6 driver, in place of the flash country (HW_WLAN0_COUNTRYSTR /
+	# HW_WLAN1_COUNTRYSTR) that libmib gives hostapd at every WiFi start,
+	# written to the driver once hostapd is up and at once when changed: the
+	# channel list of the radio follows it, the transmit power regulation
+	# stays FCC (docs/WIFI-COUNTRY.md).
+	# 'default': the flash country. The radio regulations of the country of
+	# use apply.
+	option country_wlan0 'US'
+	option country_wlan1 'AU'
 
 config firewall 'firewall'
 	# The stock "SPI Firewall" switches (stock GUI: Firewall > IPv4/IPv6

@@ -7,6 +7,50 @@
 'require ui';
 'require nijika.common as nc';
 
+/* Countries of the rtk_wifi6 driver (stock V1.1.2 and V2.0.6, 238 entries,
+ * docs/WIFI-COUNTRY.md): code:name */
+var COUNTRIES = (
+	'AD:Andorra,AE:United Arab Emirates,AF:Afghanistan,AG:Antigua and Barbuda,AI:Anguilla,AL:Albania,' +
+	'AM:Armenia,AN:Netherlands Antilles,AO:Angola,AQ:Antarctica,AR:Argentina,AS:American Samoa,' +
+	'AT:Austria,AU:Australia,AW:Aruba,AZ:Azerbaijan,BA:Bosnia and Herzegovina,BB:Barbados,' +
+	'BD:Bangladesh,BE:Belgium,BF:Burkina Faso,BG:Bulgaria,BH:Bahrain,BI:Burundi,BJ:Benin,BM:Bermuda,' +
+	'BN:Brunei Darussalam,BO:Bolivia,BR:Brazil,BS:Bahamas,BT:Bhutan,BV:Bouvet Island,BW:Botswana,' +
+	'BY:Belarus,BZ:Belize,CA:Canada,CC:Cocos (Keeling) Islands,' +
+	'CD:Congo The Democratic Republic of the,CF:Central African Republic,CG:Congo,CH:Switzerland,' +
+	'CI:Côte d\'Ivoire,CK:Cook Islands,CL:Chile,CM:Cameroon,CN:China,CO:Colombia,CR:Costa Rica,' +
+	'CV:Cabo Verde,CX:Christmas Island,CY:Cyprus,CZ:Czechia,DE:Germany,DJ:Djibouti,DK:Denmark,' +
+	'DM:Dominica,DO:Dominican Republic,DZ:Algeria,EC:Ecuador,EE:Estonia,EG:Egypt,EH:Western Sahara,' +
+	'ER:Eritrea,ES:Spain,ET:Ethiopia,FI:Finland,FJ:Fiji,FK:Falkland Islands (Malvinas),' +
+	'FM:Micronesia Federated States of,FO:Faroe Islands,FR:France,GA:Gabon,GB:United Kingdom,' +
+	'GD:Grenada,GE:Georgia,GF:French Guiana,GG:Guernsey,GH:Ghana,GI:Gibraltar,GL:Greenland,GM:Gambia,' +
+	'GN:Guinea,GP:Guadeloupe,GQ:Equatorial Guinea,GR:Greece,' +
+	'GS:South Georgia and the South Sandwich Islands,GT:Guatemala,GU:Guam,GW:Guinea-Bissau,GY:Guyana,' +
+	'HK:Hong Kong,HM:Heard Island and McDonald Islands,HN:Honduras,HR:Croatia,HT:Haiti,HU:Hungary,' +
+	'ID:Indonesia,IE:Ireland,IL:Israel,IM:Isle of Man,IN:India,IO:British Indian Ocean Territory,' +
+	'IQ:Iraq,IR:Iran,IS:Iceland,IT:Italy,JE:Jersey,JM:Jamaica,JO:Jordan,JP:Japan,KE:Kenya,' +
+	'KG:Kyrgyzstan,KH:Cambodia,KI:Kiribati,KM:Comoros,KN:Saint Kitts and Nevis,KR:South Korea,' +
+	'KW:Kuwait,KY:Cayman Islands,KZ:Kazakhstan,LA:Laos,LB:Lebanon,LC:Saint Lucia,LI:Liechtenstein,' +
+	'LK:Sri Lanka,LR:Liberia,LS:Lesotho,LT:Lithuania,LU:Luxembourg,LV:Latvia,LY:Libya,MA:Morocco,' +
+	'MC:Monaco,MD:Moldova,ME:Montenegro,MF:Saint Martin (French part),MG:Madagascar,' +
+	'MH:Marshall Islands,MK:North Macedonia,ML:Mali,MM:Myanmar,MN:Mongolia,MO:Macao,' +
+	'MP:Northern Mariana Islands,MQ:Martinique,MR:Mauritania,MS:Montserrat,MT:Malta,MU:Mauritius,' +
+	'MV:Maldives,MW:Malawi,MX:Mexico,MY:Malaysia,MZ:Mozambique,NA:Namibia,NC:New Caledonia,NE:Niger,' +
+	'NF:Norfolk Island,NG:Nigeria,NI:Nicaragua,NL:Netherlands,NO:Norway,NP:Nepal,NR:Nauru,NU:Niue,' +
+	'NZ:New Zealand,OM:Oman,PA:Panama,PE:Peru,PF:French Polynesia,PG:Papua New Guinea,PH:Philippines,' +
+	'PK:Pakistan,PL:Poland,PM:Saint Pierre and Miquelon,PR:Puerto Rico,PS:Palestine State of,' +
+	'PT:Portugal,PW:Palau,PY:Paraguay,QA:Qatar,RE:Réunion,RO:Romania,RS:Serbia,RU:Russian Federation,' +
+	'RW:Rwanda,SA:Saudi Arabia,SB:Solomon Islands,SC:Seychelles,SE:Sweden,SG:Singapore,' +
+	'SH:Saint Helena Ascension and Tristan da Cunha,SI:Slovenia,SJ:Svalbard and Jan Mayen,SK:Slovakia,' +
+	'SL:Sierra Leone,SM:San Marino,SN:Senegal,SO:Somalia,SR:Suriname,ST:Sao Tome and Principe,' +
+	'SV:El Salvador,SX:Sint Maarten (Dutch part),SZ:Eswatini,TC:Turks and Caicos Islands,TD:Chad,' +
+	'TF:French Southern Territories,TG:Togo,TH:Thailand,TJ:Tajikistan,TK:Tokelau,TM:Turkmenistan,' +
+	'TN:Tunisia,TO:Tonga,TR:Türkiye,TT:Trinidad and Tobago,TV:Tuvalu,TW:Taiwan,TZ:Tanzania,UA:Ukraine,' +
+	'UG:Uganda,US:United States,UY:Uruguay,UZ:Uzbekistan,VA:Holy See (Vatican City State),' +
+	'VC:Saint Vincent and the Grenadines,VE:Venezuela,VG:Virgin Islands British,' +
+	'VI:Virgin Islands U.S.,VN:Vietnam,VU:Vanuatu,WF:Wallis and Futuna,WS:Samoa,YE:Yemen,YT:Mayotte,' +
+	'ZA:South Africa,ZM:Zambia,ZW:Zimbabwe'
+).split(',');
+
 return view.extend({
 	load: function() {
 		return L.resolveDefault(nc.callCpuStatus(), {});
@@ -148,6 +192,21 @@ return view.extend({
 		});
 		o.default = 'default';
 		o.readonly = !cpu.supported;
+
+		s = m.section(form.NamedSection, 'wifi', 'wifi', _('Wireless Experimental'),
+			_('This section is used to configure the country code of the WiFi driver (rtk_wifi6) for each radio. The country selects the channel list of the radio; the transmit power regulation of the driver stays FCC. The code replaces the country of the stock configuration (flash) that hostapd sets at every WiFi start, and is written to the driver at once when changed, without a WiFi restart. Stock default: the country of the stock configuration. Countries, channels and power limits: docs/WIFI-COUNTRY.md. The radio regulations of the country of use apply.'));
+
+		[ [ 'country_wlan1', _('2.4 GHz country (wlan1)'), 'AU' ],
+		  [ 'country_wlan0', _('5 GHz country (wlan0)'), 'US' ] ].forEach(function(c) {
+			o = s.option(form.ListValue, c[0], c[1]);
+			o.value('default', _('Stock default (flash country)'));
+			COUNTRIES.forEach(function(e) {
+				var i = e.indexOf(':');
+				o.value(e.substring(0, i), '%s - %s'.format(e.substring(0, i), e.substring(i + 1)));
+			});
+			o.default = c[2];
+			o.rmempty = false;
+		});
 
 		s = m.section(form.NamedSection, 'ui', 'ui', _('Developer options'));
 		o = s.option(form.Flag, 'developer', _('Enable'),

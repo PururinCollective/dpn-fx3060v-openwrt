@@ -37,11 +37,16 @@ the 2.4 GHz and 5 GHz radios per regulation.
 * The flash keeps `HW_WLAN0_COUNTRYSTR` / `HW_WLAN1_COUNTRYSTR` (`MY` on the
   A1 test unit), `HW_WLAN0_REG_DOMAIN` / `HW_WLAN1_REG_DOMAIN` (3) and
   `HW_COUNTRY_CODE` (65535).
-* The driver does not apply them. Both UART logs (A1 V1.1.2, B1 V2.0.6)
-  show `Set regular_idx:2 (REGULATION_FCC)` for each radio, and the channel
-  plan is `0x76` ([WIFI.md](WIFI.md), Superchannel). The stock firmware
-  therefore runs with the channels of domain `0x76` (2.4 GHz set G2, 5 GHz
-  set A13 below) and the FCC power limits, whatever the flash country.
+* libmib writes the flash country to `country_code=` (with `ieee80211d=1`)
+  of each hostapd config, and hostapd sets it in the driver when it starts:
+  on the B1 test unit both radios read `ETSI    ax ac` (MY) after boot.
+  hostapd sets the country for every radio of the system: with a different
+  country in each config, the hostapd started last sets the country of both
+  radios.
+* The power regulation does not follow it. Both UART logs (A1 V1.1.2, B1
+  V2.0.6) show `Set regular_idx:2 (REGULATION_FCC)` for each radio. The
+  stock firmware therefore runs with the channels of the flash country and
+  the FCC power regulation.
 
 How the driver selects the power limit table when a country is set (read in
 the Realtek LUNA SDK, not tested on the test unit):
@@ -59,11 +64,45 @@ the Realtek LUNA SDK, not tested on the test unit):
    its maximum value); the power-by-rate calibration still applies. The
    channel set of the country decides whether the channel is used.
 
-The driver has `/proc/net/rtk_wifi6/<if>/country_code` (two letters,
-for example `echo MY > /proc/net/rtk_wifi6/wlan0/country_code`). Not tested
-on the test unit, and not used by NijikaWrt: whether a country written there
-also changes the power limit table after the FCC setting at start-up is not
-verified.
+## Country code on NijikaWrt (Wireless Experimental)
+
+The driver takes a country at `/proc/net/rtk_wifi6/<if>/country_code` (two
+letters, for example `echo MY > /proc/net/rtk_wifi6/wlan0/country_code`);
+reading the file shows the regulation of the country and its protocols
+(` ACMA    ax ac`). Measured on the B1 test unit (NijikaWrt r72):
+
+* The country selects the channel list of the radio
+  (`/proc/net/rtk_wifi6/<if>/chan_plan`).
+* The transmit power does not change. `rf pwr_table limit 0` and
+  `rf pwr_table rate 0` written to `/proc/net/rtk_wifi6/<if>/odm/phl_cmd`
+  (then read from the same file) show the regulation and the power in use:
+  with AU, US and MY the regulation stays FCC on both radios, the power limit
+  is `Disable Limit` (switched off by the efuse), and the power by rate is
+  the same (2.4 GHz, per path: CCK 25 dBm, MCS0-3 24 dBm, MCS10-11 18 dBm).
+  On this unit the power limit tables below do not apply.
+* A write produces no log message, hostapd stays enabled on its channel and
+  the beacons continue. At every WiFi start hostapd sets the country of its
+  config again (see above), which replaces a country written before.
+
+NijikaWrt > Settings > Wireless Experimental sets the country of each radio
+(`nijika.wifi.country_wlan0`, `nijika.wifi.country_wlan1`; default 5 GHz US,
+2.4 GHz AU; `default` = the flash country):
+
+* `stock-services` writes the code to `/rtk/var/nijika/country.<radio>`.
+* At every WiFi start the hostapd wrapper runs
+  `/rtk/lib/nijika/wifi-country`, which puts the code in `country_code=` of
+  the hostapd config in place of the flash country libmib wrote. hostapd sets
+  it when it starts, after libmib wrote the flash calibration
+  (`iwpriv <if> flash_set ...`); the beacons of each radio carry its country
+  (802.11d). As hostapd sets that country for both radios, the wrapper
+  writes the country of each radio to `country_code` of the driver again 2
+  seconds after hostapd is up (`hostapd -B`).
+* A change is written to `country_code` of the driver at once, without a
+  WiFi restart (`default`: the flash country, `flash get
+  HW_WLAN0_COUNTRYSTR` / `HW_WLAN1_COUNTRYSTR`). hostapd keeps its channel
+  list and the beacon country until the next WiFi restart.
+* Superchannel on a fixed channel: the country of that radio is left as
+  libmib wrote it.
 
 ## Country list
 
@@ -377,7 +416,9 @@ power limit files listed under Sources.
   the calibrated power (power by rate), the power limit and the user scale
   (`WLAN_RFPOWER_SCALE` / `WLAN1_RFPOWER_SCALE`); see the WiFi notes of
   `devices/dpn-fx3060v-b1/NOTES.md`.
-* The stock firmware uses the FCC row (Country selection above).
+* The stock firmware uses the FCC row (Country selection above). On the B1
+  test unit the power limit is switched off by the efuse (Country code on
+  NijikaWrt above).
 
 ### 2.4 GHz radio (`wlan1`)
 
