@@ -135,6 +135,18 @@ rm -f "$R"/www/luci-static/resources/view/status/include/29_ports.js \
 	"$R"/www/luci-static/resources/view/status/include/50_dsl.js \
 	"$R"/www/luci-static/resources/view/status/include/60_wifi.js
 
+# Status > Routing: with ip-tiny installed LuCI shows status/routesj, which
+# loads tools/network.js of luci-mod-network (not installed: netifd does not
+# manage the network here) for the IP protocol names of the rule table only.
+# Without that file the page stops with "HTTP error 404". The protocol column
+# of the rule table shows "-" instead.
+routesj="$R/www/luci-static/resources/view/status/routesj.js"
+if [ -f "$routesj" ] && [ ! -f "$R/www/luci-static/resources/tools/network.js" ]; then
+	sed -i -e "s/'require tools\.network as tn';//" -e 's/tn\.protocols\.find(/[].find(/g' "$routesj"
+	! grep -q "tools\.network\|tn\.protocols" "$routesj" ||
+		die "status/routesj.js: tools.network still required (LuCI changed, update assemble.sh)"
+fi
+
 # Factory reset (LuCI "Perform reset", `firstboot`): NijikaWrt's firstboot
 # resets the stock configuration too, then runs fstools' factoryreset.
 mv "$R/usr/libexec/rtk/firstboot" "$R/sbin/firstboot"

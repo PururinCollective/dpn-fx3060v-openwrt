@@ -99,7 +99,7 @@ function sourceText(st) {
 /* the address check and, when the router is behind someone else's NAT,
  * why the DDNS names do not reach it */
 function addressBox(st, view) {
-	var rows = [], warn = null;
+	var rows = [], alerts = [];
 
 	var wan = st.wan ? (st.wan_ip ? '%s (%s)'.format(st.wan, st.wan_ip) : _('%s (no IPv4 address)').format(st.wan))
 		: (st.kind ? _('No default route (WAN down?)') : '-');
@@ -109,32 +109,33 @@ function addressBox(st, view) {
 		_('Not running (no enabled entry, or DDNS switched off below)') ]);
 
 	if (st.kind == 'cgnat')
-		warn = E('div', { 'class': 'alert-message warning' }, [
+		alerts.push(E('div', { 'class': 'alert-message warning' }, [
 			E('strong', {}, _('Behind carrier-grade NAT (CGNAT).')), ' ',
 			_('%s has %s, an address of the ISP\'s own network. The public address %s is shared with other customers of the ISP: connections from the internet to it, so to these DDNS names, port forwarding and DMZ, do not reach this router. DDNS still publishes it.')
 				.format(st.wan, st.wan_ip, st.ip || '?'),
 			E('br'),
 			E('strong', {}, _('Use IPv6 for that:')), ' ',
 			_('the LAN devices get public IPv6 addresses (no NAT); publish those as AAAA records, e.g. from the device itself, and allow them through the stock IPv6 firewall (NijikaWrt > Settings). Or ask the ISP for a public IPv4 address.')
-		]);
+		]));
 	else if (st.kind == 'private' || st.kind == 'reserved')
-		warn = E('div', { 'class': 'alert-message warning' }, [
+		alerts.push(E('div', { 'class': 'alert-message warning' }, [
 			E('strong', {}, _('Not a public address.')), ' ',
 			_('%s has %s: a router or the ISP\'s NAT (e.g. DS-Lite) is in front of this one, and %s is the address the internet sees. Connections from the internet reach this router only if that NAT forwards them. IPv6 avoids NAT altogether.')
 				.format(st.wan, st.wan_ip, st.ip || '?')
-		]);
+		]));
 
 	if (st.lookup_error == '1')
-		warn = E([], [ warn, E('div', { 'class': 'alert-message danger' },
-			_('The public address could not be looked up: none of the lookup services below answered. Nothing is sent until one does.')) ]);
+		alerts.push(E('div', { 'class': 'alert-message danger' },
+			_('The public address could not be looked up: none of the lookup services below answered. Nothing is sent until one does.')));
 
 	var stock = (st.stock || []).filter(function(e) { return e.hostname; });
-	var note = stock.length ? E('div', { 'class': 'alert-message notice' }, [
-		_('The stock firmware has DDNS entries: %s. Its DDNS client does not run under NijikaWrt (it would publish the WAN\'s own address over plain HTTP); add them here. The stock entries stay for the stock firmware bank.')
-			.format(stock.map(function(e) {
-				return '%s %s%s'.format(STOCK_NAMES[e.provider] || e.provider, e.hostname, e.enabled ? '' : _(' (off)'));
-			}).join(', '))
-	]) : null;
+	if (stock.length)
+		alerts.push(E('div', { 'class': 'alert-message notice' }, [
+			_('The stock firmware has DDNS entries: %s. Its DDNS client does not run under NijikaWrt (it would publish the WAN\'s own address over plain HTTP); add them here. The stock entries stay for the stock firmware bank.')
+				.format(stock.map(function(e) {
+					return '%s %s%s'.format(STOCK_NAMES[e.provider] || e.provider, e.hostname, e.enabled ? '' : _(' (off)'));
+				}).join(', '))
+		]));
 
 	return E('div', { 'class': 'cbi-section' }, [
 		E('h3', {}, _('Status')),
@@ -143,13 +144,13 @@ function addressBox(st, view) {
 				E('td', { 'class': 'td left', 'width': '25%' }, r[0]),
 				E('td', { 'class': 'td left' }, r[1])
 			]);
-		})),
-		warn, note,
+		}))
+	].concat(alerts, [
 		E('div', { 'class': 'right' }, E('button', {
 			'class': 'btn cbi-button-action',
 			'click': ui.createHandlerFn(view, 'handleUpdateNow')
 		}, _('Update now')))
-	]);
+	]));
 }
 
 return view.extend({
