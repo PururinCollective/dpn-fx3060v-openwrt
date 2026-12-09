@@ -81,7 +81,9 @@ NijikaWrt drives these through the stock `nv` tool:
   reaches preinit but not rc35, the watchdog or a reboot brings back
   `sw_commit`. A kernel that dies before preinit keeps trial-booting (U-Boot
   cannot record the attempt), see RECOVERY.md.
-* `nijika boot <n>` sets `sw_commit=sw_active=<n>`, `sw_tryactive=2`.
+* `nijika boot <n>` sets `sw_commit=sw_active=<n>`, `sw_tryactive=2`;
+  `nijika boot swap` does the same for the bank that is not running. Both
+  refuse a bank with `sw_valid<n>=0` and reboot when `now` follows.
 
 The kernel identifies the running bank by `root=31:8` (bank 0) or `root=31:11`
 (bank 1).

@@ -16,7 +16,8 @@ can therefore always be undone by booting the other bank.
 
 ## NijikaWrt boots but something is wrong
 
-* `nijika boot <other bank>` then `reboot` returns to stock.
+* `nijika boot swap now` (or `nijika boot <other bank>` then `reboot`)
+  returns to stock.
 * Or write stock firmware to the other bank: `nijika upgrade
   DPN-FX3060V_….bin` or `sysupgrade -F -n DPN-FX3060V_….bin` (forced, since a
   stock image has no board metadata).

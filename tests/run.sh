@@ -146,6 +146,36 @@ t_banks() {
 		case \"$(bc V2.0.6 DPN-FX3060V_V2.0.7 NijikaWrt_r38)\" in '[ OK ]'*'rc=0;') ;; *) exit 1 ;; esac"
 	check "nijika boot prints the bank check" sh -c "
 		sed -n '/^nijika_boot() {/,/^}/p' '$f' | grep -q '^[[:space:]]*bank_check\$'"
+	# nijika boot swap [now] / <0|1> [now]: commit the other bank, refuse
+	# sw_valid=0 and an unknown running bank, reboot only with "now"
+	{
+		echo "nv_get() { sed -n \"s/^\$1=//p\" '$D/nv'; }"
+		echo "nv_set() { sed -i \"/^\$1=/d\" '$D/nv'; echo \"\$1=\$2\" >> '$D/nv'; }"
+		echo "running_bank() { echo \"\$CUR\"; }"
+		echo "die() { echo \"nijika: \$*\"; exit 1; }"
+		echo "sleep() { :; }"
+		echo "reboot() { echo REBOOT; }"
+		sed -n '/^nijika_boot() {/,/^}/p' "$f"
+	} > "$D/boot.sh"
+	bs() { # running valid0 valid1 args... -> output;rc;nv
+		local cur="$1" v0="$2" v1="$3"; shift 3
+		printf '%s\n' sw_commit=9 sw_active=9 sw_tryactive=0 "sw_valid0=$v0" "sw_valid1=$v1" \
+			sw_version0=NijikaWrt_r80 sw_version1=DPN-FX3060V_V1.1.2 > "$D/nv"
+		CUR="$cur" "$BB" sh -c ". '$D/boot.sh'; nijika_boot \"\$@\"; echo \"rc=\$?\"" sh "$@" | tr '\n' ';'
+		grep -E '^sw_(commit|active|tryactive)=' "$D/nv" | sort | tr '\n' ';'
+	}
+	check "nijika boot swap: other bank committed, no reboot" sh -c "
+		case \"$(bs 0 1 1 swap)\" in
+			*'Boot bank set to 1: DPN-FX3060V_V1.1.2;'*'rc=0;sw_active=1;sw_commit=1;sw_tryactive=2;') ;; *) exit 1 ;; esac &&
+		case \"$(bs 0 1 1 swap)\" in *REBOOT*) exit 1 ;; esac"
+	check "nijika boot swap now / toggle / 0 now: reboot, bank 1 -> 0" sh -c "
+		case \"$(bs 0 1 1 swap now)\" in *'Rebooting in 3 seconds...;REBOOT;rc=0;sw_active=1;sw_commit=1;sw_tryactive=2;') ;; *) exit 1 ;; esac &&
+		case \"$(bs 1 1 1 toggle)\" in *'Boot bank set to 0: NijikaWrt_r80;'*'sw_commit=0;'*) ;; *) exit 1 ;; esac &&
+		case \"$(bs 1 1 1 0 now)\" in *'REBOOT;rc=0;sw_active=0;sw_commit=0;'*) ;; *) exit 1 ;; esac"
+	check "nijika boot swap refuses sw_valid=0, unknown bank, bad argument" sh -c "
+		case \"$(bs 0 1 0 swap now)\" in 'nijika: bank 1 is not valid (sw_valid1=0), nothing changed;sw_active=9;sw_commit=9;sw_tryactive=0;') ;; *) exit 1 ;; esac &&
+		case \"$(bs '' 1 1 swap)\" in 'nijika: cannot determine the running bank'*'sw_commit=9;'*) ;; *) exit 1 ;; esac &&
+		case \"$(bs 0 1 1 swap later)\" in 'nijika: usage: nijika boot <swap|0|1> [now];'*'sw_commit=9;'*) ;; *) exit 1 ;; esac"
 	if command -v bash >/dev/null; then
 		check "build: nijika_ver_ge" bash -c ". '$TOP/scripts/lib.sh'
 			nijika_ver_ge V1.1.2 V1.1.2 && nijika_ver_ge V1.2 V1.1.9 && ! nijika_ver_ge V1.1.1 V1.1.2 && nijika_ver_ge V2.0.7 V1.1.2"

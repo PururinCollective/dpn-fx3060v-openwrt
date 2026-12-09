@@ -551,7 +551,8 @@ nijika loid [id [password]]           show/set LOID
 nijika ont [preset|factory]           ONT identity emulation (Huawei, Nokia, Skyworth, D-Link, NIJIKA)
 nijika mode [hgu|sfu1|sfu2|compat|manage|factory]   OMCI_CUSTOM_* VLAN handling
 nijika isp [unifi|maxis|time|...]     ISP VLAN/priority/MTU preset for the Internet WAN
-nijika boot [status|0|1|toggle|try N] firmware bank selection
+nijika boot [status|0|1|try N]        firmware bank selection
+nijika boot swap [now]                boot the other bank (now: swap and reboot)
 nijika upgrade [--commit] <fw.bin>    write firmware to the other bank
 nijika mib get|set|def|all|chain      stock configuration database
 nijika boa [hidden|lan]               stock D-Link GUI on :8080: router-only or LAN

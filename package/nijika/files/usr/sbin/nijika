@@ -441,7 +441,7 @@ bank_check() {
 }
 
 nijika_boot() {
-	local cur commit act try
+	local cur commit act try t
 	cur=$(running_bank)
 	case "$1" in
 		""|status)
@@ -455,14 +455,32 @@ nijika_boot() {
 			bank_check
 			return
 			;;
-		0|1)
-			nv_set sw_commit "$1"
-			nv_set sw_active "$1"
+		0|1|swap|toggle)
+			# swap: the bank NijikaWrt does not run from (toggle: old name)
+			t="$1"
+			case "$t" in
+				swap|toggle)
+					case "$cur" in
+						0|1) t=$((1 - cur)) ;;
+						*) die "cannot determine the running bank, nothing changed" ;;
+					esac
+					;;
+			esac
+			case "$2" in ""|now) ;; *) die "usage: nijika boot <swap|0|1> [now]" ;; esac
+			# sw_valid<n>=0: an image write to bank n did not complete (fw.sh)
+			[ "$(nv_get "sw_valid$t")" != 0 ] ||
+				die "bank $t is not valid (sw_valid$t=0), nothing changed"
+			nv_set sw_commit "$t"
+			nv_set sw_active "$t"
 			nv_set sw_tryactive 2
-			echo "Boot bank set to $1. Reboot is required to apply the change."
-			;;
-		toggle)
-			nijika_boot "$((1 - cur))"
+			echo "Boot bank set to $t: $(nv_get "sw_version$t")"
+			if [ "$2" = now ]; then
+				echo "Rebooting in 3 seconds..."
+				sleep 3
+				reboot
+			else
+				echo "Reboot is required to apply the change (nijika boot swap now: swap and reboot)."
+			fi
 			;;
 		try)
 			case "$2" in 0|1) ;; *) die "usage: nijika boot try <0|1>" ;; esac
@@ -472,7 +490,7 @@ nijika_boot() {
 			echo "it is committed automatically after a good boot."
 			;;
 		*)
-			echo "Usage: nijika boot [status|0|1|toggle|try <0|1>]"
+			echo "Usage: nijika boot [status|swap [now]|0|1 [now]|try <0|1>]"
 			return 1
 			;;
 	esac
@@ -766,7 +784,8 @@ PON / OMCI
   wan [list|delete <#>]         Stock WAN connections (PON_<n>); delete one
 
 System
-  boot [status|0|1|toggle|try N]  Firmware bank selection (A/B)
+  boot [status|0|1|try N]         Firmware bank selection (A/B)
+  boot swap [now]                 Boot the other bank (now: swap and reboot)
   upgrade [--commit] <fw.bin>     Write firmware to the other bank
                                   (NijikaWrt sysupgrade/factory or stock D-Link;
                                   refuses to replace stock without --replace-stock)

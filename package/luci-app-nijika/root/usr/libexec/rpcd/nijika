@@ -1197,7 +1197,7 @@ m_boot_set() {
 	case "$mode" in
 		try) out=$(/usr/sbin/nijika boot try "$bank" 2>&1) ;;
 		*) out=$(/usr/sbin/nijika boot "$bank" 2>&1) ;;
-	esac
+	esac || err "${out#nijika: }"
 	json_init
 	json_add_boolean ok 1
 	json_add_string message "$out"
