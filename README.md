@@ -662,6 +662,9 @@ the stock configuration (PPPoE, WiFi keys) and is readable by root only.
   map, the connections) from a unit on live fibre, credentials masked.
 * [docs/PORTING.md](docs/PORTING.md): bringing up another hardware revision,
   and the list of pitfalls found on A1.
+* [docs/RTKPON.md](docs/RTKPON.md): the open OpenWrt target for the RTL9607DQ
+  (`openwrt-rtkpon`, mainline kernel) compared with the A1 and B1, for a later
+  stage without the stock kernel.
 * `package/` is also an OpenWrt feed (Makefiles), so the packages can be built as
   `.apk` with the OpenWrt SDK.
 

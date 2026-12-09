@@ -87,6 +87,16 @@ build differs from the SDK. The clean-room rule stays: read the SDK, write
 the code and the prototypes by hand, no SDK file or excerpt in the repository
 (AGENTS.md section 1).
 
+## Reference: open OpenWrt target for the RTL9607DQ
+
+`openwrt-rtkpon` (`github.com/AliLostInTheDark/openwrt-rtkpon`) runs OpenWrt
+with Linux 6.18 and open drivers (Cortina NI with DSA, GPON, hardware offload,
+`rtw89`, FXS) on the VSOL HG325AX30, the same SoC, BOSA, WiFi chips and, on
+the B1, the same 2.5GbE PHY as the DPN-FX3060V. [RTKPON.md](RTKPON.md) compares
+it with the A1 and B1, lists what blocks a direct use (stock bank, boot area,
+secure boot, code origin) and the checks before a port without the stock
+kernel.
+
 ## Bring-up checklist (B1)
 
 1. **UART log of the stock boot.** Connect the serial console, start
