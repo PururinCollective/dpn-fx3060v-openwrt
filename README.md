@@ -180,7 +180,9 @@ PON, OMCI, WAN, WiFi and VoIP from the existing configuration (MIB).
   (g/n/ax). Once; later changes stay. Band steering (prefer 5 GHz) follows
   the SSIDs: on whenever both bands share name and password. BSS colouring,
   which the stock firmware leaves off, is on per radio; TWT is not
-  available (the stock driver does not support it). What the WiFi stack can
+  available (the stock driver does not support it). Superchannel (developer
+  option): the driver's widest channel plan per radio, 5 GHz 169-177 and
+  2.4 GHz channel 14. What the WiFi stack can
   and cannot do: [docs/WIFI.md](docs/WIFI.md). Router and mesh nodes
   (EasyMesh), Quick Setup > Device Role: [docs/MESH.md](docs/MESH.md);
   other EasyMesh devices, MikroTik: [docs/MESH-INTEROP.md](docs/MESH-INTEROP.md).

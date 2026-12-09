@@ -8,6 +8,10 @@
 #                      firmware bank) is not touched
 #   bss_color.<radio>  hostapd gets a BSS colour (nijika.wifi.bss_color_<radio>,
 #                      on by default); a change restarts WiFi
+#   superchannel.<radio>  the driver gets its widest channel plan before
+#                      hostapd starts (nijika.wifi.superchannel_<radio>, off
+#                      by default, set with the developer options); a change
+#                      restarts WiFi
 #   stock-services boot   only write the switches (the stock stack starts
 #                         the agents later, through the wrappers)
 #   stock-services        also start or stop the running agents
@@ -28,20 +32,26 @@ for s in tr069 snmp; do
 done
 
 wifi_changed=0
+# switch NAME ON: create or remove $dir/NAME, note a change
+switch() {
+	if [ "$2" = 1 ]; then
+		[ -f "$dir/$1" ] || { : > "$dir/$1"; wifi_changed=1; }
+	else
+		[ -f "$dir/$1" ] && { rm -f "$dir/$1"; wifi_changed=1; }
+	fi
+}
 for r in wlan0 wlan1; do
 	config_get_bool on wifi "bss_color_$r" 1
-	f="$dir/bss_color.$r"
-	if [ "$on" = 1 ]; then
-		[ -f "$f" ] || { : > "$f"; wifi_changed=1; }
-	else
-		[ -f "$f" ] && { rm -f "$f"; wifi_changed=1; }
-	fi
+	switch "bss_color.$r" "$on"
+	config_get_bool on wifi "superchannel_$r" 0
+	switch "superchannel.$r" "$on"
 done
 
 [ "$1" = boot ] && exit 0
 vendor_up || exit 0
 
-# BSS colouring changed: hostapd reads it when WiFi starts
+# BSS colouring or Superchannel changed: the hostapd wrapper applies them
+# when WiFi starts
 if [ $wifi_changed = 1 ]; then
 	. /usr/lib/nijika/apply.sh
 	apply_after wlan

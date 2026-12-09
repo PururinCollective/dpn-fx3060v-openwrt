@@ -151,7 +151,7 @@ return view.extend({
 
 		s = m.section(form.NamedSection, 'ui', 'ui', _('Developer options'));
 		o = s.option(form.Flag, 'developer', _('Enable'),
-			_('Shows expert pages: PON > ONT Identity (how the ONT presents itself to the OLT).'));
+			_('Shows expert pages and settings: PON > ONT Identity (how the ONT presents itself to the OLT), Superchannel in Network > Wireless.'));
 		o.default = '0';
 		o.rmempty = false;
 

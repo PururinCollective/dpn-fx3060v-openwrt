@@ -27,6 +27,7 @@ Findings below were checked on the stock V1.1.2 binaries (libmib, hostapd,
 | WPS | yes | `hostapd_cli wps_pbc` / `wps_pin`, enable via the root SSID's `wsc_disabled` |
 | BSS colouring | added by NijikaWrt | not in the stock configuration (see below) |
 | TWT | **no** | not supported by the driver (see below) |
+| Superchannel | added by NijikaWrt (developer option) | the driver's channel plan with the most channels: 5 GHz 169, 173, 177, 2.4 GHz 14 (see below) |
 
 ## BSS colouring
 
@@ -48,6 +49,48 @@ from a Linux client shows it (no monitor mode needed):
 ```
 sudo iw dev <wifi interface> scan | grep -E "SSID: |BSS Color"
 ```
+
+## Superchannel (developer option)
+
+A setting in the manner of the MikroTik "superchannel" country: the radio
+uses the channels the driver knows beyond the standard plan. Not tested on
+the test unit yet.
+
+The `rtk_wifi6` driver has no country setting from libmib on this stack: the
+wiphy is self-managed (`REGULATORY_WIPHY_SELF_MANAGED`), so hostapd's
+`country_code` does not change it, and the channel list comes from the
+driver's channel plan (`/proc/net/rtk_wifi6/<if>/chan_plan`, the first line
+reads `chplan:0x76` or, for a country entry, `0x76 ...`). Writing a plan id
+to that file sets the plan of the chip (both radios are separate chips) and
+updates the wiphy channel flags hostapd reads. The plans with the most
+channels in the driver's map (Realtek LUNA SDK, `rtw_chplan.c`):
+
+| Radio | Plan | Channels | Regulatory domain (power limit table) |
+|---|---|---|---|
+| 5 GHz (`wlan0`) | `0x1B` | 36-177 (169, 173, 177 added), DFS on 52-144 | FCC |
+| 2.4 GHz (`wlan1`) | `0x23` | 1-14, all active | MKK |
+
+How NijikaWrt sets it:
+
+* `nijika.wifi.superchannel_<radio>` (default 0). Network > Wireless >
+  Radio shows the switch and the added channels only with Nijika > Settings
+  > Developer options on; with the developer options off, a radio that has
+  it on keeps it and the page shows it read-only.
+* `stock-services` writes the switch `/rtk/var/nijika/superchannel.<radio>`;
+  a change restarts WiFi.
+* The hostapd wrapper (`rtk/bin/hostapd`), before hostapd starts: with the
+  switch and a fixed channel (`channel=` above 0 in the config libmib
+  wrote) it keeps the current plan id in `/var/nijika/chplan.<radio>` and
+  writes `0x1B` (channel above 14) or `0x23`. With the switch off or Auto
+  channel it writes the kept plan id back. A plan the driver does not print
+  as a hex id is not kept; a reboot sets the driver default again.
+* DFS stays on: radar detection and the channel availability check on
+  52-144 are unchanged. The transmit power stays at the calibrated level and
+  under the power limit table of the plan's regulatory domain.
+
+Clients connect only on channels their own regulatory domain allows: most
+phones and laptops do not use 2.4 GHz channel 14 or 5 GHz 169-177. The radio
+regulations of the country of use apply to the operator of the device.
 
 ## TWT (Target Wake Time): not available
 

@@ -35,6 +35,10 @@
  *   BSS colouring is not in the stock configuration: nijika.wifi
  *   bss_color_<radio>, added to hostapd's config by /rtk/bin/hostapd.
  *   TWT: not available (the driver core reports no TWT support).
+ *   Superchannel (developer option): nijika.wifi superchannel_<radio>; the
+ *   /rtk/bin/hostapd wrapper gives the driver the channel plan with the
+ *   most channels (/proc/net/rtk_wifi6/<if>/chan_plan, 0x1B 5 GHz 36-177,
+ *   0x23 2.4 GHz 1-14) before hostapd starts, with a fixed channel only.
  *   EasyMesh agent: the controller sets channel and width of both radios
  *   (Channel Selection Request: map_agent runs map_reinit -b, sysconf
  *   multi_ap_set_band writes AUTO_CHANNEL, CHANNEL and CHANNELWIDTH to
@@ -54,6 +58,7 @@ var RADIOS = [
 	  dtim: 'DTIM_PERIOD', wsc: 'WSC_DISABLE', ssid: 'SSID', encrypt: 'WLAN_ENCRYPT', psk: 'WLAN_WPA_PSK',
 	  hide: 'HIDDEN_SSID',
 	  channels: [ 36, 40, 44, 48, 52, 56, 60, 64, 100, 104, 108, 112, 116, 120, 124, 128, 132, 136, 140, 144, 149, 153, 157, 161, 165 ],
+	  extra: [ 169, 173, 177 ],
 	  widths: [ [ '0', '20 MHz' ], [ '1', '40 MHz' ], [ '2', '80 MHz' ], [ '3', '160 MHz' ], [ '4', _('Auto (20-160 MHz)') ] ],
 	  bands: [ [ '204', '802.11a/n/ac/ax' ], [ '200', _('802.11n/ac/ax (no 802.11a)') ], [ '192', '802.11ac/ax' ],
 	           [ '128', _('802.11ax only (WiFi 6)') ], [ '76', '802.11a/n/ac' ], [ '12', '802.11a/n' ], [ '4', '802.11a' ] ] },
@@ -62,6 +67,7 @@ var RADIOS = [
 	  dtim: 'WLAN1_DTIM_PERIOD', wsc: 'WLAN1_WSC_DISABLE', ssid: 'WLAN1_SSID', encrypt: 'WLAN1_ENCRYPT', psk: 'WLAN1_WPA_PSK',
 	  hide: 'WLAN1_HIDDEN_SSID',
 	  channels: [ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13 ],
+	  extra: [ 14 ],
 	  widths: [ [ '0', '20 MHz' ], [ '1', '40 MHz' ], [ '3', '20/40 MHz' ] ],
 	  bands: [ [ '139', '802.11b/g/n/ax' ], [ '138', _('802.11g/n/ax (no 802.11b)') ], [ '136', '802.11n/ax' ],
 	           [ '128', _('802.11ax only (WiFi 6)') ], [ '11', '802.11b/g/n' ], [ '3', '802.11b/g' ] ] }
@@ -153,6 +159,7 @@ return view.extend({
 	render: function(data) {
 		var em = data[1] || {}, view = this, m, s, o;
 		var agent = em.role == 'agent';
+		var developer = uci.get('nijika', 'ui', 'developer') == '1';
 
 		m = new form.Map('rtk', _('WLAN Configuration'),
 			_('This page is used to configure the parameters for both radios, their SSIDs and EasyMesh, as the stock WLAN pages. Save & Apply restarts the WLAN (a few seconds without wireless).'));
@@ -199,9 +206,43 @@ return view.extend({
 					uci.set('rtk', 'mib', r.ofdma, '0');
 			};
 
+			/* Superchannel: set with the developer options; when they are
+			 * off, a radio that has it on shows it */
+			var scKey = 'superchannel_wlan' + r.idx;
+			var scGet = function() { return uci.get('nijika', 'wifi', scKey) == '1' ? '1' : '0'; };
+			var scOn = scGet() == '1';
+			var extra = r.extra.map(String);
+			if (developer) {
+				o = s.taboption('radio', form.Flag, '_superchannel', _('Superchannel'),
+					_('Developer option. The driver uses the channel plan with the most channels on this radio: %s in addition to the standard channels. Used with a fixed channel only; Auto selects from the standard channels. Most clients do not connect on these channels. The radio regulations of the country of use apply to the operator of the device.')
+						.format(r.idx ? _('channel 14') : _('channels 169, 173 and 177')));
+				o.rmempty = false;
+				o.cfgvalue = scGet;
+				o.write = function(sid, val) { uci.set('nijika', 'wifi', scKey, val); };
+				o.remove = function() {};
+				/* the channel check depends on this switch */
+				o.onchange = function(ev, sid) {
+					var c = this.section.getUIElement(sid, '_chan');
+					if (c)
+						c.triggerValidation();
+				};
+			}
+			else if (scOn) {
+				o = s.taboption('radio', form.DummyValue, '_superchannel_state', _('Superchannel'));
+				o.cfgvalue = function() { return _('Enabled (Nijika > Settings > Developer options to change)'); };
+			}
+
 			o = s.taboption('radio', form.ListValue, '_chan', _('Channel'));
 			o.value('0', _('Auto'));
 			r.channels.forEach(function(c) { o.value(String(c)); });
+			if (developer || scOn || extra.indexOf(uci.get('rtk', 'mib', r.chan)) >= 0)
+				extra.forEach(function(c) { o.value(c, _('%s (Superchannel)').format(c)); });
+			o.validate = function(sid, v) {
+				if (extra.indexOf(v) < 0)
+					return true;
+				var sc = developer ? this.section.formvalue(sid, '_superchannel') : scGet();
+				return sc == '1' ? true : _('Channel %s needs Superchannel').format(v);
+			};
 			o.cfgvalue = function() {
 				return uci.get('rtk', 'mib', r.auto) == '1' ? '0' : (uci.get('rtk', 'mib', r.chan) || '0');
 			};

@@ -427,7 +427,7 @@ FN
 
 	# hostapd: BSS colour from the BSSID's last byte when the radio's
 	# switch exists, once; the real hostapd gets the stock arguments
-	sed -e "s|^REAL=.*|REAL=$V/real|" -e "s|^SW=.*|SW=$V/nijika|" \
+	sed -e "s|^REAL=.*|REAL=$V/real|" -e "s|^SW=.*|SW=$V/nijika|" -e "s|^PROC=.*|PROC=$V/proc|" \
 		"$TOP/package/rtk-vendor/files/rtk/bin/hostapd" > "$V/hostapd"
 	printf '%s\n' 'interface=wlan0' 'ssid=test' 'bssid=c8:78:7d:61:5a:2f' 'bss=wlan0-vap0' 'bssid=c8:78:7d:61:5a:30' > "$V/hostapd.conf.wlan0"
 	cp "$V/hostapd.conf.wlan0" "$V/stock.conf"
@@ -442,6 +442,36 @@ FN
 		[ \$(grep -c '^he_bss_color=48\$' '$V/hostapd.conf.wlan0') -eq 1 ] &&
 		[ \$(wc -l < '$V/hostapd.conf.wlan0') -eq 6 ] && cmp -s '$V/hostapd.pid.wlan0' '$V/stock.conf'"
 	check "real hostapd started with the stock arguments" grep -qx -- "$V/hostapd.conf.wlan0 -s -g /var/run/hostapd/global.wlan0 -B -P $V/hostapd.pid.wlan0" "$V/real.args"
+
+	# Superchannel: the widest channel plan before hostapd starts (fixed
+	# channel only), the previous plan written back once the switch is off
+	mkdir -p "$V/proc/wlan0" "$V/proc/wlan1"
+	printf 'chplan:0x76\ntxpwr_lmt:FCC\n' > "$V/proc/wlan0/chan_plan"
+	printf '0x76 FCC ax ac\ntxpwr_lmt:FCC\n' > "$V/proc/wlan1/chan_plan"
+	printf '%s\n' 'interface=wlan1' 'channel=14' 'bssid=c8:78:7d:61:5a:31' > "$V/hostapd.conf.wlan1"
+	echo channel=0 >> "$V/hostapd.conf.wlan0"
+	rm -f "$V/nijika/superchannel."* "$V/nijika/chplan."*
+	"$BB" sh "$V/hostapd" "$V/hostapd.conf.wlan0" -B
+	check "Superchannel off: channel plan left alone" sh -c "
+		head -n 1 '$V/proc/wlan0/chan_plan' | grep -qx 'chplan:0x76' && [ ! -e '$V/nijika/chplan.wlan0' ]"
+	: > "$V/nijika/superchannel.wlan0"
+	"$BB" sh "$V/hostapd" "$V/hostapd.conf.wlan0" -B
+	check "Superchannel with Auto channel: channel plan left alone" sh -c "
+		head -n 1 '$V/proc/wlan0/chan_plan' | grep -qx 'chplan:0x76' && [ ! -e '$V/nijika/chplan.wlan0' ]"
+	sed -i 's/^channel=0$/channel=173/' "$V/hostapd.conf.wlan0"
+	"$BB" sh "$V/hostapd" "$V/hostapd.conf.wlan0" -B
+	check "Superchannel on 5 GHz: plan 0x1B, the driver's plan 0x76 kept" sh -c "
+		grep -qx 0x1B '$V/proc/wlan0/chan_plan' && grep -qx 0x76 '$V/nijika/chplan.wlan0'"
+	"$BB" sh "$V/hostapd" "$V/hostapd.conf.wlan0" -B
+	check "Superchannel again: the kept plan is still the driver's own" grep -qx 0x76 "$V/nijika/chplan.wlan0"
+	: > "$V/nijika/superchannel.wlan1"
+	"$BB" sh "$V/hostapd" "$V/hostapd.conf.wlan1" -B
+	check "Superchannel on 2.4 GHz: plan 0x23, the plan of a country entry kept" sh -c "
+		grep -qx 0x23 '$V/proc/wlan1/chan_plan' && grep -qx 0x76 '$V/nijika/chplan.wlan1'"
+	rm -f "$V/nijika/superchannel.wlan0"
+	"$BB" sh "$V/hostapd" "$V/hostapd.conf.wlan0" -B
+	check "Superchannel off again: the kept plan written back" sh -c "
+		grep -qx 0x76 '$V/proc/wlan0/chan_plan' && [ ! -e '$V/nijika/chplan.wlan0' ] && grep -qx -- '$V/hostapd.conf.wlan0 -B' '$V/real.args'"
 
 	# upnpctrl: every copy of the IGD port's LAN rule goes before up/down
 	# (the stock one never deletes it); iptables keeps a count of copies
@@ -901,7 +931,8 @@ assert {'admin/nijikawrt/settings', 'admin/nijikawrt/firmware', 'admin/nijikawrt
 			[ -x '$st/sbin/firstboot' ] && [ -x '$st/usr/libexec/rtk/stock-reset' ] && [ ! -e '$st/usr/libexec/rtk/firstboot' ]"
 		check "stock hostapd behind its wrapper (BSS colouring), real one kept" sh -c "
 			grep -q 'NijikaWrt wrapper' '$st/rtk/bin/hostapd' && [ -x '$st/rtk/lib/nijika/hostapd' ] &&
-			grep -q \"option bss_color_wlan0 '1'\" '$st/etc/config/nijika'"
+			grep -q \"option bss_color_wlan0 '1'\" '$st/etc/config/nijika' &&
+			grep -q \"option superchannel_wlan0 '0'\" '$st/etc/config/nijika'"
 		check "WiFi defaults hook runs before the uci mirror, once" sh -c "
 			[ -x '$st/usr/libexec/rtk/post-boot.d/35-wifi-defaults' ] &&
 			grep -q 'nijika.vendor.wifi_defaults' '$st/usr/libexec/rtk/post-boot.d/35-wifi-defaults'"
@@ -967,6 +998,17 @@ t_stockshell() {
 	} > "$W/phy.sh"
 	check "hostapd wrapper's colour arithmetic works in the stock ash (hex)" sh -c "
 		[ \"\$(qemu-aarch64-static -L '$R' '$R/bin/busybox' sh -c 'last=2f; echo \$(( 0x\$last % 63 + 1 ))')\" = 48 ]"
+	# hostapd wrapper, Superchannel on a fixed 5 GHz channel
+	mkdir -p "$W/sc/sw" "$W/sc/proc/wlan0"
+	printf 'chplan:0x76\n' > "$W/sc/proc/wlan0/chan_plan"
+	printf '%s\n' 'interface=wlan0' 'channel=177' > "$W/sc/hostapd.conf.wlan0"
+	: > "$W/sc/sw/superchannel.wlan0"
+	printf '#!/bin/sh\n' > "$W/sc/real"; chmod +x "$W/sc/real"
+	sed -e "s|^REAL=.*|REAL=$W/sc/real|" -e "s|^SW=.*|SW=$W/sc/sw|" -e "s|^PROC=.*|PROC=$W/sc/proc|" \
+		"$TOP/package/rtk-vendor/files/rtk/bin/hostapd" > "$W/sc/hostapd"
+	check "hostapd wrapper sets the Superchannel plan under the stock ash" sh -c "
+		qemu-aarch64-static -L '$R' '$R/bin/busybox' sh '$W/sc/hostapd' '$W/sc/hostapd.conf.wlan0' -B &&
+		grep -qx 0x1B '$W/sc/proc/wlan0/chan_plan' && grep -qx 0x76 '$W/sc/sw/chplan.wlan0'"
 	check "fwu.sh reads the A1 PHY IDs under the stock ash" sh -c "
 		[ \"\$(qemu-aarch64-static -L '$R' '$R/bin/busybox' sh '$W/phy.sh')\" = '[001ccac4 001ccac4 001ccac4 001ccac4 ffffffff ffffffff ffffffff]' ]"
 	# dnsmasq wrapper with DoH on: the ISP domain list under the stock tools

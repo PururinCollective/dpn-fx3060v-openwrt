@@ -52,6 +52,12 @@ config wifi 'wifi'
 	# its MAC address (see /rtk/bin/hostapd).
 	option bss_color_wlan0 '1'
 	option bss_color_wlan1 '1'
+	# Superchannel per radio (developer option, Network > Wireless > Radio):
+	# the rtk_wifi6 driver gets the channel plan with the most channels
+	# before hostapd starts (5 GHz 36-177, 2.4 GHz 1-14), with a fixed
+	# channel only. The radio regulations of the country of use apply.
+	option superchannel_wlan0 '0'
+	option superchannel_wlan1 '0'
 
 config firewall 'firewall'
 	# The stock "SPI Firewall" switches (stock GUI: Firewall > IPv4/IPv6
@@ -209,5 +215,6 @@ config cpu 'cpu'
 	option freq 'default'
 
 config ui 'ui'
-	# Developer options: show expert pages in LuCI (PON > ONT Identity)
+	# Developer options: show expert pages and settings in LuCI (PON > ONT
+	# Identity, Superchannel in Network > Wireless)
 	option developer '0'

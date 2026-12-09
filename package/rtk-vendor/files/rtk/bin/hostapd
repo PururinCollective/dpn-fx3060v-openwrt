@@ -11,20 +11,55 @@
 # written by /usr/libexec/rtk/stock-services) the radio gets a colour of its
 # own, 1-63 from the last byte of its BSSID, added to the config before
 # hostapd reads it.
+#
+# Superchannel (developer option): with the switch
+# /var/nijika/superchannel.<radio> and a fixed channel, the rtk_wifi6 driver
+# gets the channel plan with the most channels before hostapd reads the
+# channel list of the radio: 0x1B for a 5 GHz channel (36-177), 0x23 for a
+# 2.4 GHz channel (1-14). The plan the driver had before is kept in
+# /var/nijika/chplan.<radio> and set again once the switch is off.
 
 REAL=/lib/nijika/hostapd
 SW=/var/nijika
+PROC=/proc/net/rtk_wifi6
+
+# superchannel CONF RADIO
+superchannel() {
+	local p="$PROC/$2/chan_plan" saved="$SW/chplan.$2" ch cur plan
+	[ -f "$p" ] || return 0
+	ch=$(sed -n 's/^channel=//p' "$1" | head -n 1)
+	if [ -f "$SW/superchannel.$2" ] && [ "${ch:-0}" -gt 0 ] 2>/dev/null; then
+		if [ ! -f "$saved" ]; then
+			# "chplan:0x76" or, for a country, "0x76 ..."
+			cur=$(sed -n '1{s/^chplan://;s/ .*//;p}' "$p")
+			case "$cur" in 0x[0-9A-Fa-f][0-9A-Fa-f]) echo "$cur" > "$saved" ;; esac
+		fi
+		if [ "$ch" -le 14 ]; then plan=0x23; else plan=0x1B; fi
+		echo "$plan" > "$p"
+	elif [ -f "$saved" ]; then
+		cat "$saved" > "$p"
+		rm -f "$saved"
+	fi
+}
+
+# bss_color CONF RADIO
+bss_color() {
+	local mac last color
+	[ -f "$SW/bss_color.$2" ] || return 0
+	grep -q '^he_bss_color=' "$1" && return 0
+	mac=$(sed -n 's/^bssid=//p' "$1" | head -n 1)
+	last=${mac##*:}
+	case "$last" in [0-9a-fA-F][0-9a-fA-F]) color=$(( 0x$last % 63 + 1 )) ;; *) color=1 ;; esac
+	echo "he_bss_color=$color" >> "$1"
+}
 
 for a in "$@"; do
 	case "$a" in *hostapd.conf*) ;; *) continue ;; esac
 	[ -f "$a" ] || continue
 	ifn=$(sed -n 's/^interface=//p' "$a" | head -n 1)
-	[ -n "$ifn" ] && [ -f "$SW/bss_color.$ifn" ] || continue
-	grep -q '^he_bss_color=' "$a" && continue
-	mac=$(sed -n 's/^bssid=//p' "$a" | head -n 1)
-	last=${mac##*:}
-	case "$last" in [0-9a-fA-F][0-9a-fA-F]) color=$(( 0x$last % 63 + 1 )) ;; *) color=1 ;; esac
-	echo "he_bss_color=$color" >> "$a"
+	[ -n "$ifn" ] || continue
+	superchannel "$a" "$ifn"
+	bss_color "$a" "$ifn"
 done
 
 exec "$REAL" "$@"
