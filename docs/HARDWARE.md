@@ -23,7 +23,7 @@ the U-Boot bank logic.
 | Revision | | Profile |
 |---|---|---|
 | A1 | 4× GbE, stock firmware V1.x (minimum V1.1.2): supported | `devices/dpn-fx3060v-a1` |
-| B1 | 2.5GbE port (RTL8221B), stock firmware V2.x (minimum V2.0.6): supported, first install from the stock shell or over SSH ([INSTALL.md](INSTALL.md#b1-first-install-from-the-stock-shell)) | `devices/dpn-fx3060v-b1` |
+| B1 | 2.5GbE port (RTL8221B), stock firmware V2.x (minimum V2.0.6): supported, first install from the stock shell, over SSH or with dpn-fx3060v-updater ([INSTALL.md](INSTALL.md#b1-first-install-from-the-stock-shell)) | `devices/dpn-fx3060v-b1` |
 
 Images are built per revision (`DEVICE=` in `build.conf`) because they carry
 that revision's stock kernel and device tree. The installers compare the

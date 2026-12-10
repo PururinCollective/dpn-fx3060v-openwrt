@@ -87,7 +87,9 @@ Install ([docs/INSTALL.md](docs/INSTALL.md)):
     Firmware*).
   * B1: the web GUI of stock V2.0.6 and later accepts only images signed by
     D-Link. Install `-factory.bin` from the stock shell on the serial console,
-    or over SSH with `tools/ssh-flash.py`.
+    or over SSH with `tools/ssh-flash.py`. When telnet or SSH is hard to use
+    on the original V2.0.6, use the PC tool
+    [dpn-fx3060v-updater](https://github.com/PururinCollective/dpn-fx3060v-updater).
 * **Update**: `-sysupgrade.bin` from NijikaWrt (`sysupgrade`, LuCI, `nijika
   upgrade`), or `-factory.bin` from the stock bank to keep the stock firmware.
 * **One bank keeps the stock firmware** (at least V1.1.2 on the A1, V2.0.6 on

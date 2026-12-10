@@ -66,6 +66,24 @@ the same `fwu.sh` from the stock shell. The installer makes the same checks
 as on the web path (stock minimum, switch PHY IDs, running bank, md5, volume
 sizes) and grows the 25 MiB `ubi_r` of the target bank (devices/dpn-fx3060v-b1/NOTES.md).
 
+### Updater for the original stock V2.0.6
+
+When the stock shell is hard to reach over the serial console, telnet or
+SSH, use [dpn-fx3060v-updater](https://github.com/PururinCollective/dpn-fx3060v-updater) (RTL960x NIJIKA Firmware Updater) on a
+PC on the LAN of the router. It is the GUI port of `tools/ssh-flash.py`:
+it enables SSH through the stock web GUI when SSH does not answer, logs in
+with the stock account `tmadmin` (default password from the MAC address,
+see below), has the router fetch the image over HTTP, runs `fwu.sh` for the
+inactive bank, sets the trial boot and reboots. It installs the NijikaWrt
+B1 `-factory.bin` and the patched V2.0.6 of `tools/patch-stock-sig.sh`.
+
+Requirements: Windows with .NET Framework 4.8.1 or Linux with Mono, the PC
+firewall open for inbound TCP from the router, the router running the stock
+firmware. Keep a serial console log for every install when one is
+available. The tool is experimental.
+
+### Install from the stock shell
+
 Requirements: the serial console (ttyS0, 115200 8N1, keep a log), the stock
 console login, a PC on the LAN (for example 192.168.0.2) with a TFTP server
 that serves the B1 `-factory.bin`.
@@ -141,8 +159,9 @@ one of two ways:
   bank is below the B1 minimum, so the patched V2.0.6 raises the stock bank to
   the minimum at the same time.
 * **From stock V2.0.6**, whose web GUI rejects it: over SSH with
-  [`tools/ssh-flash.py`](../tools/ssh-flash.py), which runs the same `fwu.sh`
-  from the stock shell and does not reach the web server check.
+  [`tools/ssh-flash.py`](../tools/ssh-flash.py) or its GUI port
+  [dpn-fx3060v-updater](https://github.com/PururinCollective/dpn-fx3060v-updater), which run the same `fwu.sh` from the stock
+  shell and do not reach the web server check.
 
 ```bash
 python3 tools/ssh-flash.py --image DPN-FX3060V_V2.0.6_unlocked.bin
