@@ -179,8 +179,9 @@ PON, OMCI, WAN, WiFi and VoIP from the existing configuration (MIB).
   SSIDs (FT-PSK and FT-SAE, WPA3 included) and 2.4 GHz drops 802.11b
   (g/n/ax). Once; later changes stay. Band steering (prefer 5 GHz) follows
   the SSIDs: on whenever both bands share name and password. BSS colouring,
-  which the stock firmware leaves off, is on per radio; TWT is not
-  available (the stock driver does not support it). Superchannel (developer
+  which the stock firmware leaves off, is on per radio; so is TWT
+  (Target Wake Time), which the stock driver advertises but does not
+  accept. Superchannel (developer
   option): the driver's widest channel plan per radio, 5 GHz 169-177 and
   2.4 GHz channel 14. What the WiFi stack can
   and cannot do: [docs/WIFI.md](docs/WIFI.md); countries, channels and

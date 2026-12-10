@@ -503,6 +503,27 @@ FN
 	check "Superchannel off again: the kept plan written back" sh -c "
 		grep -qx 0x76 '$V/proc/wlan0/chan_plan' && [ ! -e '$V/nijika/chplan.wlan0' ] && grep -qx -- '$V/hostapd.conf.wlan0 -B' '$V/real.args'"
 
+	# TWT: twt_enable mib of every interface of the config once hostapd is
+	# up, 1 with the radio's switch, 0 without; interfaces the driver does
+	# not know are skipped
+	sed -e "s|^REAL=.*|REAL=$V/real|" -e "s|^SW=.*|SW=$V/nijika|" -e "s|^PROC=.*|PROC=$V/proc|" \
+		-e "s|^IWPRIV=.*|IWPRIV=$V/iwpriv|" -e "s|^COUNTRY=.*|COUNTRY=$V/none|" \
+		"$TOP/package/rtk-vendor/files/rtk/bin/hostapd" > "$V/hostapd-twt"
+	printf '#!/bin/sh\necho "$*" >> "%s"\n' "$V/iwpriv.log" > "$V/iwpriv"; chmod +x "$V/iwpriv"
+	mkdir -p "$V/proc/wlan0-vap0"
+	printf '%s\n' 'interface=wlan0' 'bssid=c8:78:7d:61:5a:2f' 'bss=wlan0-vap0' 'bss=wlan0-vap1' > "$V/hostapd.conf.wlan0"
+	rm -f "$V/iwpriv.log" "$V/real.args" "$V/nijika/twt."*
+	: > "$V/nijika/twt.wlan0"
+	"$BB" sh "$V/hostapd-twt" "$V/hostapd.conf.wlan0" -B
+	check "TWT on: twt_enable=1 on the radio and its SSIDs, after hostapd" sh -c "
+		[ \"\$(tr '\n' ';' < '$V/iwpriv.log')\" = 'wlan0 set_mib twt_enable=1;wlan0-vap0 set_mib twt_enable=1;' ] &&
+		grep -qx -- '$V/hostapd.conf.wlan0 -B' '$V/real.args'"
+	rm -f "$V/iwpriv.log" "$V/nijika/twt.wlan0"
+	"$BB" sh "$V/hostapd-twt" "$V/hostapd.conf.wlan0" -B
+	check "TWT off: twt_enable=0 written back" sh -c "
+		[ \"\$(tr '\n' ';' < '$V/iwpriv.log')\" = 'wlan0 set_mib twt_enable=0;wlan0-vap0 set_mib twt_enable=0;' ]"
+	rmdir "$V/proc/wlan0-vap0"
+
 	# Wireless Experimental: the country of nijika.wifi in country_code= of
 	# the hostapd config (in place of libmib's flash country), after
 	# Superchannel; written to the driver at once when the setting changes
@@ -1007,6 +1028,7 @@ assert {'admin/nijikawrt/settings', 'admin/nijikawrt/firmware', 'admin/nijikawrt
 		check "stock hostapd behind its wrapper (BSS colouring), real one kept" sh -c "
 			grep -q 'NijikaWrt wrapper' '$st/rtk/bin/hostapd' && [ -x '$st/rtk/lib/nijika/hostapd' ] &&
 			grep -q \"option bss_color_wlan0 '1'\" '$st/etc/config/nijika' &&
+			grep -q \"option twt_wlan0 '1'\" '$st/etc/config/nijika' &&
 			grep -q \"option superchannel_wlan0 '0'\" '$st/etc/config/nijika'"
 		check "WiFi defaults hook runs before the uci mirror, once" sh -c "
 			[ -x '$st/usr/libexec/rtk/post-boot.d/35-wifi-defaults' ] &&

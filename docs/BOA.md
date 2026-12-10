@@ -219,7 +219,7 @@ to one untagged connection.
   (`wlan_manager`). Only when both main SSIDs have the same name and
   security (`rtk_wlan_get_band_steering_status`); libmib clears bit 0 when
   they differ. The Wireless page sets bit 0 whenever they match.
-* TWT: not available, BSS colouring: added by NijikaWrt (hostapd wrapper).
+* TWT (`twt_enable` mib) and BSS colouring: added by NijikaWrt (hostapd wrapper).
   Details and the test: [WIFI.md](WIFI.md).
 * `flash all` reads the flash tool's copy of the committed configuration
   (`_mib_get`), `flash set` goes through configd, which delays the commit:

@@ -8,6 +8,9 @@
 #                      firmware bank) is not touched
 #   bss_color.<radio>  hostapd gets a BSS colour (nijika.wifi.bss_color_<radio>,
 #                      on by default); a change restarts WiFi
+#   twt.<radio>        the driver accepts TWT setup (twt_enable mib,
+#                      nijika.wifi.twt_<radio>, on by default); a change
+#                      restarts WiFi
 #   superchannel.<radio>  the driver gets its widest channel plan before
 #                      hostapd starts (nijika.wifi.superchannel_<radio>, off
 #                      by default, set with the developer options); a change
@@ -49,6 +52,8 @@ switch() {
 for r in wlan0 wlan1; do
 	config_get_bool on wifi "bss_color_$r" 1
 	switch "bss_color.$r" "$on"
+	config_get_bool on wifi "twt_$r" 1
+	switch "twt.$r" "$on"
 	config_get_bool on wifi "superchannel_$r" 0
 	switch "superchannel.$r" "$on"
 done
@@ -76,7 +81,7 @@ if [ $country_changed = 1 ]; then
 	done
 fi
 
-# BSS colouring or Superchannel changed: the hostapd wrapper applies them
+# BSS colouring, TWT or Superchannel changed: the hostapd wrapper applies them
 # when WiFi starts
 if [ $wifi_changed = 1 ]; then
 	. /usr/lib/nijika/apply.sh

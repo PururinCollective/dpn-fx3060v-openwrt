@@ -52,6 +52,11 @@ config wifi 'wifi'
 	# its MAC address (see /rtk/bin/hostapd).
 	option bss_color_wlan0 '1'
 	option bss_color_wlan1 '1'
+	# 802.11ax TWT (Target Wake Time) per radio: the rtk_wifi6 driver
+	# advertises TWT responder, its twt_enable mib (stock 0) lets it accept
+	# the TWT setup of a client (see /rtk/bin/hostapd).
+	option twt_wlan0 '1'
+	option twt_wlan1 '1'
 	# Superchannel per radio (developer option, Network > Wireless > Radio):
 	# the rtk_wifi6 driver gets the channel plan with the most channels
 	# before hostapd starts (5 GHz 36-177, 2.4 GHz 1-14), with a fixed

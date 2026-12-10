@@ -34,7 +34,9 @@
  *   FT-PSK / FT-SAE for WPA2, WPA/WPA2, WPA3 and WPA2+WPA3 SSIDs.
  *   BSS colouring is not in the stock configuration: nijika.wifi
  *   bss_color_<radio>, added to hostapd's config by /rtk/bin/hostapd.
- *   TWT: not available (the driver core reports no TWT support).
+ *   TWT: the driver advertises TWT responder; nijika.wifi twt_<radio>
+ *   sets its twt_enable mib (stock 0) on the radio's interfaces once
+ *   /rtk/bin/hostapd has started hostapd, so it accepts a client's TWT setup.
  *   Superchannel (developer option): nijika.wifi superchannel_<radio>; the
  *   /rtk/bin/hostapd wrapper gives the driver the channel plan with the
  *   most channels (/proc/net/rtk_wifi6/<if>/chan_plan, 0x1B 5 GHz 36-177,
@@ -410,6 +412,14 @@ return view.extend({
 			o.rmempty = false;
 			o.cfgvalue = function() { return uci.get('nijika', 'wifi', 'bss_color_wlan' + r.idx) == '0' ? '0' : '1'; };
 			o.write = function(sid, val) { uci.set('nijika', 'wifi', 'bss_color_wlan' + r.idx, val); };
+			o.remove = function() {};
+			o.depends('_m_' + r.band, axBands);
+
+			o = s.taboption('advanced', form.Flag, '_twt', _('TWT'),
+				_('802.11ax Target Wake Time: WiFi 6 clients agree on wake periods with the access point and keep the radio off between them. The stock firmware does not accept TWT setup.'));
+			o.rmempty = false;
+			o.cfgvalue = function() { return uci.get('nijika', 'wifi', 'twt_wlan' + r.idx) == '0' ? '0' : '1'; };
+			o.write = function(sid, val) { uci.set('nijika', 'wifi', 'twt_wlan' + r.idx, val); };
 			o.remove = function() {};
 			o.depends('_m_' + r.band, axBands);
 

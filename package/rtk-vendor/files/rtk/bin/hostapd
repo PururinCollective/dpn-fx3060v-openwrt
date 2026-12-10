@@ -12,6 +12,12 @@
 # own, 1-63 from the last byte of its BSSID, added to the config before
 # hostapd reads it.
 #
+# TWT (802.11ax Target Wake Time): the rtk_wifi6 driver advertises TWT
+# responder in the HE capabilities of the AP, but drops the TWT setup of a
+# client while its twt_enable mib is 0 (stock value, libmib never sets it).
+# Once hostapd is up, every interface of the config (interface= and bss=)
+# gets twt_enable=1 with the switch /var/nijika/twt.<radio>, 0 without it.
+#
 # Superchannel (developer option): with the switch
 # /var/nijika/superchannel.<radio> and a fixed channel, the rtk_wifi6 driver
 # gets the channel plan with the most channels before hostapd reads the
@@ -29,6 +35,7 @@
 REAL=/lib/nijika/hostapd
 SW=/var/nijika
 PROC=/proc/net/rtk_wifi6
+IWPRIV=/bin/iwpriv
 COUNTRY=/lib/nijika/wifi-country
 COUNTRY_DELAY=2
 
@@ -62,6 +69,27 @@ bss_color() {
 	echo "he_bss_color=$color" >> "$1"
 }
 
+# twt CONF RADIO
+twt() {
+	local on=0 i
+	[ -f "$SW/twt.$2" ] && on=1
+	for i in $(sed -n -e 's/^interface=//p' -e 's/^bss=//p' "$1"); do
+		[ -d "$PROC/$i" ] || continue
+		"$IWPRIV" "$i" set_mib "twt_enable=$on" >/dev/null 2>&1
+	done
+}
+
+# twt_all ARGS...: twt for every hostapd config in the arguments
+twt_all() {
+	local a ifn
+	for a in "$@"; do
+		case "$a" in *hostapd.conf*) ;; *) continue ;; esac
+		[ -f "$a" ] || continue
+		ifn=$(sed -n 's/^interface=//p' "$a" | head -n 1)
+		[ -n "$ifn" ] && twt "$a" "$ifn"
+	done
+}
+
 for a in "$@"; do
 	case "$a" in *hostapd.conf*) ;; *) continue ;; esac
 	[ -f "$a" ] || continue
@@ -73,9 +101,15 @@ for a in "$@"; do
 done
 
 case " $* " in *" -B "*) bg=1 ;; *) bg=0 ;; esac
-[ -f "$COUNTRY" ] && [ $bg = 1 ] || exec "$REAL" "$@"
+if [ $bg = 0 ]; then
+	# hostapd in the foreground: the interfaces that exist now
+	twt_all "$@"
+	exec "$REAL" "$@"
+fi
 "$REAL" "$@"
 rc=$?
+twt_all "$@"
+[ -f "$COUNTRY" ] || exit $rc
 # sh -c: the job is not named hostapd (pidof, killall)
 sh -c 'sleep "$1"; for r in wlan0 wlan1; do SW="$3" PROC="$4" sh "$2" "$r"; done' \
 	sh "$COUNTRY_DELAY" "$COUNTRY" "$SW" "$PROC" </dev/null >/dev/null 2>&1 &
