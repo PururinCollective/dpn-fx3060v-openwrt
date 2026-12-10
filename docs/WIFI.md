@@ -28,7 +28,7 @@ Findings below were checked on the stock V1.1.2 binaries (libmib, hostapd,
 | BSS colouring | added by NijikaWrt | not in the stock configuration (see below) |
 | TWT | added by NijikaWrt | the driver advertises TWT responder; NijikaWrt sets the `twt_enable` mib so it accepts the TWT setup (see below) |
 | Superchannel | added by NijikaWrt (developer option) | the driver's channel plan with the most channels: 5 GHz 169, 173, 177, 2.4 GHz 14 (see below) |
-| Country and power limits | country set by NijikaWrt (Wireless Experimental) | the country code of each radio (NijikaWrt > Settings, default 2.4 GHz AU, 5 GHz US), the countries of the driver, their channels and the transmit power limits per regulation: [WIFI-COUNTRY.md](WIFI-COUNTRY.md) |
+| Country and power limits | country set by NijikaWrt (Wireless Experimental) | one country for both radios in the stock configuration, `HW_WLAN0_COUNTRYSTR` / `HW_WLAN1_COUNTRYSTR` and their `REG_DOMAIN` (NijikaWrt > Settings, default US), the countries of the driver, their channels and the transmit power limits per regulation: [WIFI-COUNTRY.md](WIFI-COUNTRY.md) |
 
 ## BSS colouring
 

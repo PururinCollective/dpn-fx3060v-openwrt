@@ -1,0 +1,51 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+
+# NijikaWrt Wireless Experimental: country of the WiFi radios.
+#
+# nijika.wifi.country (default US) is written to the stock configuration
+# (flash): HW_WLAN0_COUNTRYSTR and HW_WLAN1_COUNTRYSTR, and the regulation
+# domain of the country (stock values 1 FCC, 2 IC, 3 ETSI, 6 MKK, 11 NCC,
+# 13 CN, 15 WORLD-WIDE) to HW_WLAN0_REG_DOMAIN and HW_WLAN1_REG_DOMAIN, from
+# /usr/share/nijika/wifi-countries.tsv (code, power limit column of the
+# driver, domain). libmib writes HW_WLAN0_COUNTRYSTR to country_code= of the
+# hostapd config of both radios at every WiFi start, and hostapd sets it in
+# the rtk_wifi6 driver: the value takes effect at the next WiFi start, a
+# reboot is not needed (docs/WIFI-COUNTRY.md). The stock firmware bank reads
+# the same flash values.
+#
+#   wifi-country boot   before the stock WiFi starts: configuration only
+#   wifi-country        at runtime (nijika reload): restarts WiFi on a change
+
+. /lib/functions.sh
+. /usr/lib/nijika/common.sh
+. /usr/lib/nijika/apply.sh
+
+TABLE=${TABLE:-/usr/share/nijika/wifi-countries.tsv}
+
+config_load nijika
+config_get cc wifi country US
+cc=$(echo "$cc" | tr a-z A-Z)
+dom=$(awk -F'\t' -v c="$cc" '$1 == c { print $3; exit }' "$TABLE" 2>/dev/null)
+if [ -z "$dom" ]; then
+	logger -t rtk-vendor "WiFi country: $cc is not a country of the driver, flash country kept"
+	exit 0
+fi
+vendor_up || exit 0
+
+changed=0
+for r in WLAN0 WLAN1; do
+	if [ "$(mib_get "HW_${r}_COUNTRYSTR")" != "$cc" ]; then
+		mib_set "HW_${r}_COUNTRYSTR" "$cc"
+		changed=1
+	fi
+	if [ "$(mib_get "HW_${r}_REG_DOMAIN")" != "$dom" ]; then
+		mib_set "HW_${r}_REG_DOMAIN" "$dom"
+		changed=1
+	fi
+done
+[ $changed = 1 ] || exit 0
+
+logger -t rtk-vendor "WiFi country: $cc, regulation domain $dom (HW_WLAN0/HW_WLAN1_COUNTRYSTR, _REG_DOMAIN)"
+[ "$1" = boot ] || apply_after wlan
+exit 0

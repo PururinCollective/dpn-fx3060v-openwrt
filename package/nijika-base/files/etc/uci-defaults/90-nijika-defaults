@@ -25,9 +25,13 @@ set nijika.wifi.bss_color_wlan0='1'
 set nijika.wifi.bss_color_wlan1='1'
 commit nijika
 END
-uci -q get nijika.wifi.country_wlan0 >/dev/null || uci -q batch <<'END'
-set nijika.wifi.country_wlan0='US'
-set nijika.wifi.country_wlan1='AU'
+# WiFi country: one country for both radios in flash (r79), US. The
+# per-radio driver countries of r75..r78 (country_wlan0 / country_wlan1)
+# are dropped.
+uci -q get nijika.wifi.country >/dev/null || uci -q batch <<'END'
+set nijika.wifi.country='US'
+delete nijika.wifi.country_wlan0
+delete nijika.wifi.country_wlan1
 commit nijika
 END
 uci -q get nijika.wifi.twt_wlan0 >/dev/null || uci -q batch <<'END'

@@ -25,19 +25,13 @@
 # 2.4 GHz channel (1-14). The plan the driver had before is kept in
 # /var/nijika/chplan.<radio> and set again once the switch is off.
 #
-# Wireless Experimental: then /lib/nijika/wifi-country puts the country code
-# of nijika.wifi.country_<radio> in country_code= of the config, in place of
-# the flash country libmib wrote (the beacons carry it, 802.11d). hostapd
-# sets that country for every radio of the system when it starts, so once
-# hostapd (-B) is up the country of each radio is written to the driver
-# again, after COUNTRY_DELAY seconds.
+# The country (country_code=) is the one libmib wrote, the flash country
+# HW_WLAN0_COUNTRYSTR (Wireless Experimental, /usr/libexec/rtk/wifi-country).
 
 REAL=/lib/nijika/hostapd
 SW=/var/nijika
 PROC=/proc/net/rtk_wifi6
 IWPRIV=/bin/iwpriv
-COUNTRY=/lib/nijika/wifi-country
-COUNTRY_DELAY=2
 
 # superchannel CONF RADIO
 superchannel() {
@@ -96,7 +90,6 @@ for a in "$@"; do
 	ifn=$(sed -n 's/^interface=//p' "$a" | head -n 1)
 	[ -n "$ifn" ] || continue
 	superchannel "$a" "$ifn"
-	[ -f "$COUNTRY" ] && SW="$SW" PROC="$PROC" sh "$COUNTRY" "$ifn" "$a"
 	bss_color "$a" "$ifn"
 done
 
@@ -109,8 +102,4 @@ fi
 "$REAL" "$@"
 rc=$?
 twt_all "$@"
-[ -f "$COUNTRY" ] || exit $rc
-# sh -c: the job is not named hostapd (pidof, killall)
-sh -c 'sleep "$1"; for r in wlan0 wlan1; do SW="$3" PROC="$4" sh "$2" "$r"; done' \
-	sh "$COUNTRY_DELAY" "$COUNTRY" "$SW" "$PROC" </dev/null >/dev/null 2>&1 &
 exit $rc

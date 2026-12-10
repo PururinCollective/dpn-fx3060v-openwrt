@@ -66,6 +66,8 @@ early() {
 	/usr/libexec/rtk/spi-firewall boot
 	# EasyMesh role (nijika.vendor.easymesh), before the stock WiFi starts
 	/usr/libexec/rtk/easymesh-pin boot
+	# WiFi country (nijika.wifi.country) in flash, likewise
+	/usr/libexec/rtk/wifi-country boot
 }
 
 late() {

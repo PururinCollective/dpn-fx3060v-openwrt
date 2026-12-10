@@ -507,7 +507,7 @@ FN
 	# up, 1 with the radio's switch, 0 without; interfaces the driver does
 	# not know are skipped
 	sed -e "s|^REAL=.*|REAL=$V/real|" -e "s|^SW=.*|SW=$V/nijika|" -e "s|^PROC=.*|PROC=$V/proc|" \
-		-e "s|^IWPRIV=.*|IWPRIV=$V/iwpriv|" -e "s|^COUNTRY=.*|COUNTRY=$V/none|" \
+		-e "s|^IWPRIV=.*|IWPRIV=$V/iwpriv|" \
 		"$TOP/package/rtk-vendor/files/rtk/bin/hostapd" > "$V/hostapd-twt"
 	printf '#!/bin/sh\necho "$*" >> "%s"\n' "$V/iwpriv.log" > "$V/iwpriv"; chmod +x "$V/iwpriv"
 	mkdir -p "$V/proc/wlan0-vap0"
@@ -524,50 +524,17 @@ FN
 		[ \"\$(tr '\n' ';' < '$V/iwpriv.log')\" = 'wlan0 set_mib twt_enable=0;wlan0-vap0 set_mib twt_enable=0;' ]"
 	rmdir "$V/proc/wlan0-vap0"
 
-	# Wireless Experimental: the country of nijika.wifi in country_code= of
-	# the hostapd config (in place of libmib's flash country), after
-	# Superchannel; written to the driver at once when the setting changes
-	# (/rtk/lib/nijika/wifi-country)
-	CC="$TOP/package/rtk-vendor/files/rtk/lib/nijika/wifi-country"
-	sed -e "s|^REAL=.*|REAL=$V/real|" -e "s|^SW=.*|SW=$V/nijika|" -e "s|^PROC=.*|PROC=$V/proc|" \
-		-e "s|^COUNTRY=.*|COUNTRY=$CC|" -e "s|^COUNTRY_DELAY=.*|COUNTRY_DELAY=0|" \
-		"$TOP/package/rtk-vendor/files/rtk/bin/hostapd" > "$V/hostapd-cc"
-	printf '#!/bin/sh\n[ "$1" = get ] && echo "$2=MY"\n' > "$V/flash"; chmod +x "$V/flash"
-	ccw() { printf '%s\n' 'interface=wlan0' 'channel=36' 'country_code=MY' 'ieee80211d=1' 'bss=wlan0-vap0' > "$V/hostapd.conf.wlan0"
-		: > "$V/proc/wlan0/country_code"; rm -f "$V/real.args"
-		"$BB" sh "$V/hostapd-cc" "$V/hostapd.conf.wlan0" -B; }
-	rm -f "$V/nijika/superchannel."* "$V/nijika/chplan"* "$V/nijika/country."*
-	ccw
-	check "no country switch: hostapd config left as libmib wrote it" sh -c "
-		grep -qx country_code=MY '$V/hostapd.conf.wlan0' && [ ! -s '$V/proc/wlan0/country_code' ] && [ -e '$V/real.args' ]"
-	echo AU > "$V/nijika/country.wlan0"; ccw
-	check "country AU: in the hostapd config once, hostapd started" sh -c "
-		[ \$(grep -c '^country_code=' '$V/hostapd.conf.wlan0') -eq 1 ] && grep -qx country_code=AU '$V/hostapd.conf.wlan0' &&
-		grep -qx ieee80211d=1 '$V/hostapd.conf.wlan0' && grep -qx -- '$V/hostapd.conf.wlan0 -B' '$V/real.args'"
-	echo US > "$V/nijika/country.wlan1"; : > "$V/proc/wlan1/country_code"; ccw; sleep 1
-	check "hostapd up (-B): the country of each radio written to the driver again" sh -c "
-		grep -qx AU '$V/proc/wlan0/country_code' && grep -qx US '$V/proc/wlan1/country_code'"
-	rm -f "$V/nijika/country.wlan1"; : > "$V/proc/wlan0/country_code"
-	printf '%s\n' 'interface=wlan0' 'country_code=MY' > "$V/hostapd.conf.fg"
-	"$BB" sh "$V/hostapd-cc" "$V/hostapd.conf.fg"; sleep 1
-	check "hostapd in the foreground: started with exec, nothing written to the driver" sh -c "
-		grep -qx country_code=AU '$V/hostapd.conf.fg' && [ ! -s '$V/proc/wlan0/country_code' ] && grep -qx -- '$V/hostapd.conf.fg' '$V/real.args'"
-	echo default > "$V/nijika/country.wlan0"; ccw
-	check "country default: the flash country libmib wrote is kept" grep -qx country_code=MY "$V/hostapd.conf.wlan0"
-	echo US > "$V/nijika/country.wlan0"; : > "$V/nijika/superchannel.wlan0"; ccw
-	check "Superchannel on a fixed channel: country left alone" grep -qx country_code=MY "$V/hostapd.conf.wlan0"
-	rm -f "$V/nijika/superchannel.wlan0" "$V/nijika/chplan.wlan0"
-	printf '%s\n' 'interface=wlan0' 'channel=36' > "$V/c.conf"
-	SW="$V/nijika" PROC="$V/proc" "$BB" sh "$CC" wlan0 "$V/c.conf"
-	check "hostapd config without country_code: the country added" grep -qx country_code=US "$V/c.conf"
-	SW="$V/nijika" PROC="$V/proc" "$BB" sh "$CC" wlan0
-	check "change at once: US written to the driver" grep -qx US "$V/proc/wlan0/country_code"
-	echo default > "$V/nijika/country.wlan0"
-	SW="$V/nijika" PROC="$V/proc" FLASH="$V/flash" "$BB" sh "$CC" wlan0
-	check "change to default at once: the flash country (HW_WLAN0_COUNTRYSTR) written" grep -qx MY "$V/proc/wlan0/country_code"
-	echo xx > "$V/nijika/country.wlan0"; : > "$V/proc/wlan0/country_code"
-	SW="$V/nijika" PROC="$V/proc" FLASH="$V/nijika-none" "$BB" sh "$CC" wlan0
-	check "no country code and no flash country: nothing written" sh -c "[ ! -s '$V/proc/wlan0/country_code' ]"
+	# Wireless Experimental: the country is libmib's (flash
+	# HW_WLAN0_COUNTRYSTR, /usr/libexec/rtk/wifi-country); the wrapper leaves
+	# country_code= alone and writes no country to the driver
+	printf '%s\n' 'interface=wlan1' 'channel=6' 'country_code=US' 'ieee80211d=1' > "$V/hostapd.conf.wlan1"
+	cp "$V/hostapd.conf.wlan1" "$V/stock1.conf"
+	rm -f "$V/nijika/bss_color.wlan1" "$V/nijika/superchannel.wlan1" "$V/nijika/chplan.wlan1"
+	: > "$V/proc/wlan1/country_code"
+	"$BB" sh "$V/hostapd-twt" "$V/hostapd.conf.wlan1" -B
+	check "country: country_code= left as libmib wrote it, nothing written to the driver" sh -c "
+		cmp -s '$V/hostapd.conf.wlan1' '$V/stock1.conf' && [ ! -s '$V/proc/wlan1/country_code' ] &&
+		! grep -v '^[[:space:]]*#' '$TOP/package/rtk-vendor/files/rtk/bin/hostapd' | grep -qi country"
 
 	# upnpctrl: every copy of the IGD port's LAN rule goes before up/down
 	# (the stock one never deletes it); iptables keeps a count of copies
@@ -972,6 +939,51 @@ t_wifi() {
 		grep -qx \"DEVICE_WIFI_MODE=''\" '$TOP/devices/dpn-fx3060v-a1/device.conf' &&
 		grep -q 'NIJIKA_WIFI_MODE=.\${DEVICE_WIFI_MODE' '$TOP/scripts/build-rootfs.sh' &&
 		grep -q 'NIJIKA_WIFI_WIDTH=.\${DEVICE_WIFI_WIDTH' '$TOP/scripts/build-rootfs.sh'"
+
+	# Wireless Experimental: nijika.wifi.country in flash (HW_WLAN0/1_COUNTRYSTR,
+	# HW_WLAN0/1_REG_DOMAIN from wifi-countries.tsv); WiFi restart at runtime
+	local C="$W/country" TSV="$TOP/package/rtk-vendor/files/usr/share/nijika/wifi-countries.tsv"
+	mkdir -p "$C"
+	{
+		echo "config_load() { :; }"
+		echo "config_get() { local v; v=\$(cat '$C/want'); [ -n \"\$v\" ] || v=\$4; eval \"\$1=\\\$v\"; }"
+		echo "vendor_up() { :; }"
+		echo "mib_get() { sed -n \"s/^\$1=//p\" '$C/mib'; }"
+		echo "mib_set() { echo \"set \$1 \$2\" >> '$C/calls'; }"
+		echo "apply_after() { echo \"apply \$*\" >> '$C/calls'; }"
+		echo "logger() { :; }"
+	} > "$C/env.sh"
+	sed '/^\. /d' "$TOP/package/rtk-vendor/files/usr/libexec/rtk/wifi-country" > "$C/wc"
+	wc_run() { # setting flash-country flash-domain [boot] -> calls, one line
+		printf '%s' "$1" > "$C/want"
+		printf 'HW_WLAN0_COUNTRYSTR=%s\nHW_WLAN1_COUNTRYSTR=%s\nHW_WLAN0_REG_DOMAIN=%s\nHW_WLAN1_REG_DOMAIN=%s\n' "$2" "$2" "$3" "$3" > "$C/mib"
+		: > "$C/calls"
+		TABLE="$TSV" "$BB" sh -c ". '$C/env.sh'; set -- $4; . '$C/wc'"
+		tr '\n' ';' < "$C/calls"
+	}
+	check "country: stock flash MY/3 -> US/1 (FCC) at boot, no WiFi restart" \
+		sh -c "[ \"$(wc_run '' MY 3 boot)\" = 'set HW_WLAN0_COUNTRYSTR US;set HW_WLAN0_REG_DOMAIN 1;set HW_WLAN1_COUNTRYSTR US;set HW_WLAN1_REG_DOMAIN 1;' ]"
+	check "country: change at runtime restarts WiFi; lower case accepted" \
+		sh -c "[ \"$(wc_run jp US 1)\" = 'set HW_WLAN0_COUNTRYSTR JP;set HW_WLAN0_REG_DOMAIN 6;set HW_WLAN1_COUNTRYSTR JP;set HW_WLAN1_REG_DOMAIN 6;apply wlan;' ]"
+	check "country: flash already right, nothing written; unknown code keeps the flash" \
+		sh -c "[ -z \"$(wc_run US US 1)$(wc_run MY MY 3)$(wc_run XX MY 3)$(wc_run default MY 3)\" ]"
+	check "country: wrong REG_DOMAIN alone is corrected (AU, ACMA -> ETSI 3)" \
+		sh -c "[ \"$(wc_run AU AU 1)\" = 'set HW_WLAN0_REG_DOMAIN 3;set HW_WLAN1_REG_DOMAIN 3;apply wlan;' ]"
+	check "country table: 238 countries, domains of the stock list, the countries of the LuCI list" "$PY" -I -c "
+import re, sys
+rows = [l.rstrip('\n').split('\t') for l in open(sys.argv[1])]
+assert len(rows) == 238 and all(len(r) == 3 for r in rows), len(rows)
+assert {r[2] for r in rows} <= {'1', '2', '3', '6', '11', '13', '15'}
+d = {r[0]: r[2] for r in rows}
+assert (d['US'], d['MY'], d['AU'], d['JP'], d['CA'], d['CN']) == ('1', '3', '3', '6', '2', '13'), d
+js = open(sys.argv[2]).read()
+assert set(re.findall(r\"([A-Z]{2}):\", js[js.index('var COUNTRIES'):js.index('.split(')])) == set(d)
+" "$TSV" "$TOP/package/luci-app-nijika/htdocs/luci-static/resources/view/nijika/settings.js"
+	check "country: one option, US, old per-radio options dropped on upgrade" sh -c "
+		grep -q \"option country 'US'\" '$TOP/package/nijika-base/files/etc/config/nijika' &&
+		! grep -q 'country_wlan' '$TOP/package/nijika-base/files/etc/config/nijika' &&
+		grep -q \"set nijika.wifi.country='US'\" '$TOP/package/nijika-base/files/etc/uci-defaults/90-nijika-defaults' &&
+		grep -q 'delete nijika.wifi.country_wlan1' '$TOP/package/nijika-base/files/etc/uci-defaults/90-nijika-defaults'"
 }
 
 # ------------------------------------------- native helpers (rtk-apply)
@@ -1022,6 +1034,11 @@ assert {'admin/nijikawrt/settings', 'admin/nijikawrt/firmware', 'admin/nijikawrt
 		check "EasyMesh role pinned before the stock WiFi starts" sh -c "
 			grep -q 'easymesh-pin boot' '$st/usr/libexec/rtk/vendor-boot' && [ -x '$st/usr/libexec/rtk/easymesh-pin' ] &&
 			grep -q \"option easymesh 'controller'\" '$st/etc/config/nijika'"
+		check "WiFi country in flash before the stock WiFi starts, US by default" sh -c "
+			grep -q 'wifi-country boot' '$st/usr/libexec/rtk/vendor-boot' && [ -x '$st/usr/libexec/rtk/wifi-country' ] &&
+			grep -q '^/usr/libexec/rtk/wifi-country' '$st/usr/libexec/rtk/apply-settings' &&
+			[ -s '$st/usr/share/nijika/wifi-countries.tsv' ] && [ ! -e '$st/rtk/lib/nijika/wifi-country' ] &&
+			grep -q \"option country 'US'\" '$st/etc/config/nijika'"
 		check "factory reset: /sbin/firstboot resets the stock configuration, then factoryreset" sh -c "
 			grep -q '/usr/libexec/rtk/stock-reset' '$st/sbin/firstboot' && grep -q 'exec /sbin/factoryreset' '$st/sbin/firstboot' &&
 			[ -x '$st/sbin/firstboot' ] && [ -x '$st/usr/libexec/rtk/stock-reset' ] && [ ! -e '$st/usr/libexec/rtk/firstboot' ]"
@@ -1080,12 +1097,12 @@ t_stockshell() {
 	fi
 	sbb() { qemu-aarch64-static -L "$R" "$R/bin/busybox" "$@"; }
 	for f in "$TOP/firmware/fwu.sh" "$TOP"/package/rtk-vendor/files/rtk/bin/* \
-		"$TOP"/package/rtk-vendor/files/rtk/lib/nijika/* "$TOP/package/rtk-vendor/files/rtk/etc/nijika/rcS"; do
+		"$TOP/package/rtk-vendor/files/rtk/etc/nijika/rcS"; do
 		sbb sh -n "$f" 2>/dev/null || errs="$errs ${f#$TOP/}"
 	done
 	[ -z "$errs" ] && ok "every script parses under the stock ash" || bad "stock ash syntax" "$errs"
 	check "no 'command -v' (busybox 1.22 has no 'command' builtin)" sh -c "
-		! grep -nE '(^|[^A-Za-z_])command -[vV]' '$TOP/firmware/fwu.sh' $TOP/package/rtk-vendor/files/rtk/bin/* $TOP/package/rtk-vendor/files/rtk/lib/nijika/*"
+		! grep -nE '(^|[^A-Za-z_])command -[vV]' '$TOP/firmware/fwu.sh' $TOP/package/rtk-vendor/files/rtk/bin/*"
 	# fwu.sh phy_ids with a diag that answers like the A1 switch
 	{
 		echo 'diag() { case "$5/$9" in [0-3]/2) v=001C ;; [0-3]/3) v=CAC4 ;; *) v=FFFF ;; esac'
@@ -1106,17 +1123,6 @@ t_stockshell() {
 	check "hostapd wrapper sets the Superchannel plan under the stock ash" sh -c "
 		qemu-aarch64-static -L '$R' '$R/bin/busybox' sh '$W/sc/hostapd' '$W/sc/hostapd.conf.wlan0' -B &&
 		grep -qx 0x1B '$W/sc/proc/wlan0/chan_plan' && grep -qx 0x76 '$W/sc/sw/chplan.wlan0'"
-	# Wireless Experimental country script under the stock ash
-	mkdir -p "$W/cc/sw" "$W/cc/proc/wlan1"
-	printf '%s\n' 'interface=wlan1' 'channel=6' 'country_code=MY' > "$W/cc/hostapd.conf.wlan1"
-	echo AU > "$W/cc/sw/country.wlan1"; : > "$W/cc/proc/wlan1/country_code"
-	check "country script under the stock ash: AU in the hostapd config, at once to the driver" sh -c "
-		SW='$W/cc/sw' PROC='$W/cc/proc' qemu-aarch64-static -L '$R' '$R/bin/busybox' sh \
-			'$TOP/package/rtk-vendor/files/rtk/lib/nijika/wifi-country' wlan1 '$W/cc/hostapd.conf.wlan1' &&
-		grep -qx country_code=AU '$W/cc/hostapd.conf.wlan1' &&
-		SW='$W/cc/sw' PROC='$W/cc/proc' qemu-aarch64-static -L '$R' '$R/bin/busybox' sh \
-			'$TOP/package/rtk-vendor/files/rtk/lib/nijika/wifi-country' wlan1 &&
-		grep -qx AU '$W/cc/proc/wlan1/country_code'"
 	check "fwu.sh reads the A1 PHY IDs under the stock ash" sh -c "
 		[ \"\$(qemu-aarch64-static -L '$R' '$R/bin/busybox' sh '$W/phy.sh')\" = '[001ccac4 001ccac4 001ccac4 001ccac4 ffffffff ffffffff ffffffff]' ]"
 	# dnsmasq wrapper with DoH on: the ISP domain list under the stock tools

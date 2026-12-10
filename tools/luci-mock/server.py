@@ -289,7 +289,7 @@ UCI = {'nijika': {
     'announce': {'.type': 'announce', '.name': 'announce', '.anonymous': False, 'lldp': '1', 'mndp': '1'},
     'wifi': {'.type': 'wifi', '.name': 'wifi', '.anonymous': False, 'bss_color_wlan0': '1', 'bss_color_wlan1': '1',
              'twt_wlan0': '1', 'twt_wlan1': '1',
-             'superchannel_wlan0': '0', 'superchannel_wlan1': '0', 'country_wlan0': 'US', 'country_wlan1': 'AU'},
+             'superchannel_wlan0': '0', 'superchannel_wlan1': '0', 'country': 'US'},
     'ddns': {'.type': 'ddns', '.name': 'ddns', '.anonymous': False, 'enabled': '1', 'interface': 'auto',
              'ip_url': ['http://ip1.dynupdate.no-ip.com/', 'https://api.ipify.org/', 'https://ipv4.icanhazip.com/'],
              'check_interval': '600', 'force_interval': '86400'},

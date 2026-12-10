@@ -37,12 +37,20 @@ the 2.4 GHz and 5 GHz radios per regulation.
 * The flash keeps `HW_WLAN0_COUNTRYSTR` / `HW_WLAN1_COUNTRYSTR` (`MY` on the
   A1 test unit), `HW_WLAN0_REG_DOMAIN` / `HW_WLAN1_REG_DOMAIN` (3) and
   `HW_COUNTRY_CODE` (65535).
-* libmib writes the flash country to `country_code=` (with `ieee80211d=1`)
-  of each hostapd config, and hostapd sets it in the driver when it starts:
-  on the B1 test unit both radios read `ETSI    ax ac` (MY) after boot.
-  hostapd sets the country for every radio of the system: with a different
-  country in each config, the hostapd started last sets the country of both
-  radios.
+* libmib writes `HW_WLAN0_COUNTRYSTR` to `country_code=` (with
+  `ieee80211d=1`) of the hostapd config of both radios; `HW_WLAN1_COUNTRYSTR`
+  is not used for it (measured on the B1 test unit, NijikaWrt r78:
+  `HW_WLAN1_COUNTRYSTR` US with `HW_WLAN0_COUNTRYSTR` MY gives
+  `country_code=MY` in `hostapd.conf.wlan1`). hostapd sets the country in
+  the driver when it starts: on the B1 test unit both radios read
+  `ETSI    ax ac` (MY) after boot. hostapd sets the country for every radio
+  of the system: with a different country in each config, the hostapd
+  started last sets the country of both radios.
+* `HW_WLAN0_REG_DOMAIN` / `HW_WLAN1_REG_DOMAIN` hold the stock regulation
+  domain (`wlbasic.asp` list: 1 FCC, 2 IC, 3 ETSI, 4 SPAIN, 5 FRANCE, 6 MKK,
+  7 ISRAEL, 8 MKK1, 9 MKK2, 10 MKK3, 11 NCC, 12 RUSSIAN, 13 CN, 14 GLOBAL,
+  15 WORLD-WIDE). libmib gives it to the driver as the `regdomain` mib; the
+  rtk_wifi6 driver keeps the value and does not use it (Realtek LUNA SDK).
 * The power regulation does not follow it. Both UART logs (A1 V1.1.2, B1
   V2.0.6) show `Set regular_idx:2 (REGULATION_FCC)` for each radio. The
   stock firmware therefore runs with the channels of the flash country and
@@ -84,25 +92,35 @@ reading the file shows the regulation of the country and its protocols
   the beacons continue. At every WiFi start hostapd sets the country of its
   config again (see above), which replaces a country written before.
 
-NijikaWrt > Settings > Wireless Experimental sets the country of each radio
-(`nijika.wifi.country_wlan0`, `nijika.wifi.country_wlan1`; default 5 GHz US,
-2.4 GHz AU; `default` = the flash country):
+NijikaWrt > Settings > Wireless Experimental sets one country for both
+radios (`nijika.wifi.country`, default US) in the stock configuration
+(`/usr/libexec/rtk/wifi-country`):
 
-* `stock-services` writes the code to `/rtk/var/nijika/country.<radio>`.
-* At every WiFi start the hostapd wrapper runs
-  `/rtk/lib/nijika/wifi-country`, which puts the code in `country_code=` of
-  the hostapd config in place of the flash country libmib wrote. hostapd sets
-  it when it starts, after libmib wrote the flash calibration
-  (`iwpriv <if> flash_set ...`); the beacons of each radio carry its country
-  (802.11d). As hostapd sets that country for both radios, the wrapper
-  writes the country of each radio to `country_code` of the driver again 2
-  seconds after hostapd is up (`hostapd -B`).
-* A change is written to `country_code` of the driver at once, without a
-  WiFi restart (`default`: the flash country, `flash get
-  HW_WLAN0_COUNTRYSTR` / `HW_WLAN1_COUNTRYSTR`). hostapd keeps its channel
-  list and the beacon country until the next WiFi restart.
-* Superchannel on a fixed channel: the country of that radio is left as
-  libmib wrote it.
+* The country goes to `HW_WLAN0_COUNTRYSTR` and `HW_WLAN1_COUNTRYSTR`, its
+  regulation domain to `HW_WLAN0_REG_DOMAIN` and `HW_WLAN1_REG_DOMAIN`. The
+  domain comes from `/usr/share/nijika/wifi-countries.tsv` (code, power limit
+  column of the country list below, domain): FCC 1, IC 2, ETSI 3, MKK 6,
+  CN 13, WW 15; the columns without a stock domain take the one of the
+  driver's fallback table (`_txpwr_lmt_alternate`, `rtw_chplan.c`): ACMA,
+  KCC, UK, QATAR and UKRAINE 3 (ETSI), CHILE and MEXICO 1 (FCC). MY gives 3,
+  as the stock configuration.
+* At every boot the values are written before the stock WiFi starts
+  (`wifi-country boot` in `vendor-boot`, after configd is up): a firmware
+  update or a reset of the stock configuration (MY, 3) changes them to the
+  NijikaWrt country at the next boot, without a WiFi restart.
+* A change (Save & Apply) writes them and restarts WiFi (`rtk-apply wlan`);
+  a reboot is not needed. Measured on the B1 test unit (NijikaWrt r78,
+  UART): `flash set HW_WLAN0_COUNTRYSTR US` changes `flash get` at once and
+  leaves the driver and the hostapd configs as they are; after `rtk-apply
+  wlan` both hostapd configs have `country_code=US` and both radios read
+  `FCC     ax ac`.
+* The hostapd wrapper leaves `country_code=` as libmib wrote it and writes
+  no country to the driver. The stock firmware bank reads the same flash
+  values.
+* r75 to r78 had a country per radio (`country_wlan0`, `country_wlan1`,
+  default 2.4 GHz AU), written to `country_code=` of each hostapd config and
+  to `/proc/net/rtk_wifi6/<if>/country_code` while hostapd was up. The
+  upgrade replaces them with `nijika.wifi.country` US.
 
 ## Country list
 

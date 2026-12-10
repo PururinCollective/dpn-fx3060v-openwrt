@@ -194,19 +194,15 @@ return view.extend({
 		o.readonly = !cpu.supported;
 
 		s = m.section(form.NamedSection, 'wifi', 'wifi', _('Wireless Experimental'),
-			_('This section is used to configure the country code of the WiFi driver (rtk_wifi6) for each radio. The country selects the channel list of the radio; the transmit power regulation of the driver stays FCC. The code replaces the country of the stock configuration (flash) that hostapd sets at every WiFi start, and is written to the driver at once when changed, without a WiFi restart. Stock default: the country of the stock configuration. Countries, channels and power limits: docs/WIFI-COUNTRY.md. The radio regulations of the country of use apply.'));
+			_('This section is used to configure the country of the WiFi radios (2.4 GHz and 5 GHz). The country and its regulation domain are written to the stock configuration (flash: HW_WLAN0_COUNTRYSTR, HW_WLAN1_COUNTRYSTR, HW_WLAN0_REG_DOMAIN, HW_WLAN1_REG_DOMAIN), which the stock firmware bank also reads; a change restarts WiFi. The country selects the channel list of the radios; the transmit power regulation of the driver stays FCC. Countries, channels and power limits: docs/WIFI-COUNTRY.md. The radio regulations of the country of use apply.'));
 
-		[ [ 'country_wlan1', _('2.4 GHz country (wlan1)'), 'AU' ],
-		  [ 'country_wlan0', _('5 GHz country (wlan0)'), 'US' ] ].forEach(function(c) {
-			o = s.option(form.ListValue, c[0], c[1]);
-			o.value('default', _('Stock default (flash country)'));
-			COUNTRIES.forEach(function(e) {
-				var i = e.indexOf(':');
-				o.value(e.substring(0, i), '%s - %s'.format(e.substring(0, i), e.substring(i + 1)));
-			});
-			o.default = c[2];
-			o.rmempty = false;
+		o = s.option(form.ListValue, 'country', _('Country'));
+		COUNTRIES.forEach(function(e) {
+			var i = e.indexOf(':');
+			o.value(e.substring(0, i), '%s - %s'.format(e.substring(0, i), e.substring(i + 1)));
 		});
+		o.default = 'US';
+		o.rmempty = false;
 
 		s = m.section(form.NamedSection, 'ui', 'ui', _('Developer options'));
 		o = s.option(form.Flag, 'developer', _('Enable'),
