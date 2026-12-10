@@ -97,7 +97,7 @@ The kernel identifies the running bank by `root=31:8` (bank 0) or `root=31:11`
 Plain GNU tar, same as D-Link's. The stock web GUI flashes it on the A1. On
 the B1 the web GUI of stock V2.0.6 and later checks an RSA-2048 signature of
 D-Link's (`Firmware signature verified failed, skip upgrading`) and never runs
-`fwu.sh`; the B1 runs `fwu.sh` from the stock shell (README, "B1 first
+`fwu.sh`; the B1 runs `fwu.sh` from the stock shell (INSTALL.md, "B1 first
 install"):
 
 | member | |

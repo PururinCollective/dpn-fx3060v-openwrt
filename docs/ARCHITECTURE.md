@@ -10,6 +10,24 @@
    userland still reads the existing configuration (MIB) and runs
    PON/OMCI/WAN/WiFi/VoIP.
 
+## Overview
+
+```
+ ┌────────────────────────── OpenWrt 25.12 (musl) ───────────────────────────┐
+ │ procd · ubus · rpcd · uhttpd/LuCI · dropbear · apk · logd · housekeep     │
+ │                                                                           │
+ │  /usr/bin/{mib,flash,diag,omcicli,nv,...} ──► chroot /rtk                 │
+ │  rpcd "nijika" ──► nijika CLI ──► same wrappers                           │
+ │                                                                           │
+ │   ┌──────────────── /rtk : stock D-Link rootfs (glibc 2.30) ───────────┐  │
+ │   │ configd · startup · systemd(rtk) · omci_app · spppd · dnsmasq ·    │  │
+ │   │ hostapd · VoIP · boa (:8080, firewalled to localhost)              │  │
+ │   │ /var = own tmpfs, /var/config = UBI ubi_Config (stock MIB)         │  │
+ │   └────────────────────────────────────────────────────────────────────┘  │
+ └───────────────────────────────────────────────────────────────────────────┘
+   stock kernel 5.10.70 + Realtek modules (PON, NIC, WiFi, VoIP, flow engine)
+```
+
 ## Two userlands, one kernel
 
 The stock rootfs is glibc 2.30 and OpenWrt is musl. Their loaders differ
@@ -335,7 +353,7 @@ can reach. Under NijikaWrt it does not run (wrapper, see above) and
 ## WireGuard
 
 The stock kernel has no WireGuard; `scripts/build-kmod.sh` builds it for
-the stock kernel (README: *Kernel modules for the stock kernel*) into
+the stock kernel (BUILDING.md: *Kernel modules for the stock kernel*) into
 `/usr/lib/nijika/kmod/5.10.70/` with `wireguard.load` (dependencies first:
 libchacha, chacha-neon, poly1305-neon, libchacha20poly1305,
 libcurve25519(-generic), libblake2s(-generic), wireguard). `wg` comes from
@@ -402,7 +420,7 @@ the software one is groundwork (modules and `tc`, no page).
 * **Software (Linux qdiscs)**: the stock kernel has fq_codel, HTB, TBF and
   PRIO built in, the `u32` and `fw` classifiers, iptables `CLASSIFY`/`DSCP`/
   `MARK` and ipset; CAKE is built for it (`sch_cake.ko`, `sch_cake.load`,
-  README: *Kernel modules for the stock kernel*). `tc` is OpenWrt's
+  BUILDING.md: *Kernel modules for the stock kernel*). `tc` is OpenWrt's
   `tc-tiny` (the stock `/rtk/bin/tc` has no CAKE). Two limits:
   * Flows offloaded by the FC hardware NAT never reach a qdisc: software
     QoS needs `hwnat` off (`/proc/fc/ctrl/hwnat`) or the flows it shapes

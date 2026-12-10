@@ -63,7 +63,7 @@ bank 0 NijikaWrt r50 (committed), bank 1 stock `DPN-FX3060V_V2.0.6`.
   is required (paramiko 4 and later removed ssh-rsa and cannot connect). The
   stock `fwu.sh` reads `md5.txt` from its working directory, so it is
   extracted next to `fwu.sh` before the installer runs.
-* First install: `fwu.sh` from the stock shell (README, "B1 first install
+* First install: `fwu.sh` from the stock shell (docs/INSTALL.md, "B1 first install
   from the stock shell"). Stock console: login, then the D-Link CLI `>`, `sh`
   for the shell; the console logs out after an idle time.
 * Stock V2.0.6 busybox 1.22.1: interactive `tftp` client (`binary`, `get`,
