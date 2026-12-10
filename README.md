@@ -1,6 +1,6 @@
 ![NIJK](docs/images/nijk_banner.jpg)
 
-# NijikaWrt for the D-Link DPN-FX3060V (A1)
+# NijikaWrt for the D-Link DPN-FX3060V (A1 and B1)
 
 > **Warning:** This firmware is experimental and still in testing. The drivers
 > are not fully reverse engineered yet, and the firmware does not have full
@@ -9,14 +9,14 @@
 > the firmware is broken: report it as a test result, with the details of the
 > test.
 >
-> * This firmware is for the **A1** hardware. The B1 variant is still missing
->   from the patch. **Do not try it on the B1 variant, do not modify it to make
->   it work.**
+> * This firmware is for the **A1** and **B1** hardware. Each revision has its
+>   own image; an image refuses the other revision. Do not modify it for other
+>   hardware ([Contributing](#contributing)).
 > * Tests must run on a real XGS-PON/GPON OLT.
-> * The A1 support is planned to go upstream to OpenWrt once the clean room
+> * The support is planned to go upstream to OpenWrt once the clean room
 >   reverse engineering is in place.
 
-NijikaWrt is the OpenWrt userland for the D-Link DPN-FX3060V (A1) GPON HGU,
+NijikaWrt is the OpenWrt userland for the D-Link DPN-FX3060V (A1 and B1) GPON HGU,
 the Realtek RTL9607DQ "Taurus" router with a built-in ONT. It runs on the
 **stock Realtek 5.10.70 kernel**, and the **stock Realtek userland** keeps
 driving PON, OMCI, WAN, WiFi and VoIP from the existing configuration (MIB).
@@ -36,10 +36,9 @@ driving PON, OMCI, WAN, WiFi and VoIP from the existing configuration (MIB).
 
 ```
 
-> **Status: stage 1, experimental.** The image builds and the LuCI app is
-> tested against a mock backend. It has **not been booted on hardware
-> yet**. Read [Recovery](docs/RECOVERY.md) before flashing. The A/B banks
-> keep the stock firmware as a fallback.
+> **Status: stage 1, experimental.** NijikaWrt runs on the A1 and the B1.
+> Read [Recovery](docs/RECOVERY.md) before flashing. The A/B banks keep the
+> stock firmware as a fallback.
 
 ## Features
 
@@ -62,8 +61,8 @@ The full list, the screenshots and the known limitations:
 
 | Revision | Status | Profile |
 |---|---|---|
-| A1 | 4x GbE, stock firmware V1.x: supported and tested | `devices/dpn-fx3060v-a1` |
-| B1 | 2.5GbE port (RTL8221B), stock firmware V2.x: bring-up | `devices/dpn-fx3060v-b1` |
+| A1 | 4x GbE, stock firmware V1.x (minimum V1.1.2): supported | `devices/dpn-fx3060v-a1` |
+| B1 | 2.5GbE port (RTL8221B), stock firmware V2.x (minimum V2.0.6): supported | `devices/dpn-fx3060v-b1` |
 
 SoC, memory, flash and the revisions: [docs/HARDWARE.md](docs/HARDWARE.md).
 
@@ -77,14 +76,22 @@ cp /path/to/DPN-FX3060V_V1.1.2_20231108_1050_XSTP.bin stock/
 ./build.sh
 ```
 
+The image is built for the A1 by default. For the B1, put the stock V2.0.6
+firmware in `stock/` and set `DEVICE=dpn-fx3060v-b1` (`build.conf` or the
+environment).
+
 Install ([docs/INSTALL.md](docs/INSTALL.md)):
 
-* **First install**: flash `-factory.bin` from the stock web GUI
-  (*Management > Upgrade Firmware*). The image goes to the inactive bank.
+* **First install**: the image goes to the inactive bank.
+  * A1: flash `-factory.bin` from the stock web GUI (*Management > Upgrade
+    Firmware*).
+  * B1: the web GUI of stock V2.0.6 and later accepts only images signed by
+    D-Link. Install `-factory.bin` from the stock shell on the serial console,
+    or over SSH with `tools/ssh-flash.py`.
 * **Update**: `-sysupgrade.bin` from NijikaWrt (`sysupgrade`, LuCI, `nijika
   upgrade`), or `-factory.bin` from the stock bank to keep the stock firmware.
-* **One bank keeps the stock firmware** (at least V1.1.2 on the A1): `nijika
-  boot` shows `[ OK ]`.
+* **One bank keeps the stock firmware** (at least V1.1.2 on the A1, V2.0.6 on
+  the B1): `nijika boot` shows `[ OK ]`.
 * **Login**: LuCI at `http://192.168.0.1/` and `ssh root@192.168.0.1`, user
   `root` with no password. Set one under *System > Administration*.
 
@@ -119,7 +126,7 @@ AI agents.
   download sources) and **documentation** (every `.md` file) are changed by
   repo members only. On a router, the DNS is set in *Services > Secure DNS*
   or with `nijika doh url <URL>`.
-* **Other hardware variants**: talk to the author or a repo member first,
+* **Other hardware variants** (other than the A1 and B1): talk to the author or a repo member first,
   bring the UART log of the variant and send the work back here as a pull
   request ([docs/PORTING.md](docs/PORTING.md)).
 * **Shell logo and name**: the ASCII logo and the name "nijika" / "NijikaWrt"

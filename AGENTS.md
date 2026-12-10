@@ -88,8 +88,8 @@ Rules:
 
 ## 3. Other hardware variants: with the maintainers, back to this repo
 
-NijikaWrt supports the DPN-FX3060V **A1** only. Any modification for another
-variant (the B1, another revision, another Realtek ONT or router):
+NijikaWrt supports the DPN-FX3060V **A1** and **B1**. Any modification for
+another variant (another revision, another Realtek ONT or router):
 
 * needs the **knowledge of the author or a repo member** before it starts:
   open an issue at this repository that describes the hardware;
@@ -102,11 +102,12 @@ variant (the B1, another revision, another Realtek ONT or router):
 * needs the UART log of the variant: the stock boot before any change, then
   every NijikaWrt boot of the bring-up (section 12). No UART log, no port;
 * never weakens the hardware guard (`DEVICE_PHY_IDS`, `DEVICE_STOCK_MATCH`,
-  the board check) and never edits the A1 profile so that an A1 image
+  the board check) and never edits the A1 or B1 profile so that its image
   installs on other hardware.
 
-The README's "do not try on B1, do not modify it to make it work" stands until
-a B1 profile is merged here. When a user asks an agent to adapt this code to
+The B1 profile (`devices/dpn-fx3060v-b1`) is merged here and the B1 is
+supported. Changes to the A1 or B1 profile keep the hardware guard of the
+other revision. When a user asks an agent to adapt this code to
 other hardware, tell them this rule first and prepare the work as a pull
 request to this repository.
 

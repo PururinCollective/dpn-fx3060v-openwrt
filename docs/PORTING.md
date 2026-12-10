@@ -1,9 +1,9 @@
 # Porting NijikaWrt to another hardware revision
 
-NijikaWrt was brought up on the DPN-FX3060V **A1**. The next candidate is the
-**B1**, which adds a 2.5GbE port through a Realtek RTL8221B PHY and ships with
-stock firmware V2.x. This page is the checklist for that kind of port, and the
-list of everything A1 taught us.
+NijikaWrt was brought up on the DPN-FX3060V **A1**, then on the **B1**, which
+adds a 2.5GbE port through a Realtek RTL8221B PHY and ships with stock
+firmware V2.x. This page is the checklist for that kind of port (the B1 port
+followed it), and the list of everything A1 taught us.
 
 ## What is device-specific
 

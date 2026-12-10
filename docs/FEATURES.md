@@ -1,6 +1,6 @@
 # Features
 
-This page shows the functions of NijikaWrt on the DPN-FX3060V (A1): what
+This page shows the functions of NijikaWrt on the DPN-FX3060V (A1 and B1): what
 NijikaWrt adds to the stock firmware, the LuCI pages and the known
 limitations of stage 1.
 

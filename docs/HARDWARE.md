@@ -1,7 +1,7 @@
 # Hardware
 
 This page shows the hardware of the DPN-FX3060V and the hardware revisions
-NijikaWrt builds for.
+NijikaWrt builds for: the A1 and the B1.
 
 | | |
 |---|---|
@@ -22,8 +22,8 @@ the U-Boot bank logic.
 
 | Revision | | Profile |
 |---|---|---|
-| A1 | 4× GbE, stock firmware V1.x: supported and tested | `devices/dpn-fx3060v-a1` |
-| B1 | 2.5GbE port (RTL8221B), stock firmware V2.x: bring-up, boots on one test unit, first install from the serial console | `devices/dpn-fx3060v-b1` ([docs/PORTING.md](PORTING.md)) |
+| A1 | 4× GbE, stock firmware V1.x (minimum V1.1.2): supported | `devices/dpn-fx3060v-a1` |
+| B1 | 2.5GbE port (RTL8221B), stock firmware V2.x (minimum V2.0.6): supported, first install from the stock shell or over SSH ([INSTALL.md](INSTALL.md#b1-first-install-from-the-stock-shell)) | `devices/dpn-fx3060v-b1` |
 
 Images are built per revision (`DEVICE=` in `build.conf`) because they carry
 that revision's stock kernel and device tree. The installers compare the

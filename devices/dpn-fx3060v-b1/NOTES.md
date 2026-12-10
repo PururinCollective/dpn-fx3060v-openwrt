@@ -7,7 +7,7 @@ ttyS0 115200 8N1) and read-only commands on the stock shell (`diag`,
 `device.conf`. The image is built from stock `DPN-FX3060V_V2.0.6`
 (2024-11-21). V2.0.7 is the retail firmware.
 
-Status: bring-up. NijikaWrt r49 and r50 booted on the test unit (2026-12-04,
+Status: supported. NijikaWrt r49 and r50 booted on the test unit (2026-12-04,
 UART logs kept for the pull request, AGENTS.md section 12). Test unit now:
 bank 0 NijikaWrt r50 (committed), bank 1 stock `DPN-FX3060V_V2.0.6`.
 
