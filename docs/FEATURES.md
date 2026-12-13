@@ -137,7 +137,10 @@ limitations of stage 1.
   the stock tool left open.
 * **WiFi 6 defaults**: at first boot OFDMA is turned on, 802.11r on the main
   SSIDs (FT-PSK and FT-SAE, WPA3 included) and 2.4 GHz drops 802.11b
-  (g/n/ax). Once; later changes stay. Band steering (prefer 5 GHz) follows
+  (g/n/ax). The 2.4 GHz beacon interval goes from the factory 300 ms to
+  100 ms, as on 5 GHz: with 300 ms beacons, WiFi scanners on clients miss
+  the 2.4 GHz network (an upgrade changes it once too). Once; later
+  changes stay. Band steering (prefer 5 GHz) follows
   the SSIDs: on whenever both bands share name and password. BSS colouring,
   which the stock firmware leaves off, is on per radio; so is TWT
   (Target Wake Time), which the stock driver advertises but does not
