@@ -369,7 +369,7 @@ def rtk_uci():
                       'WLAN1_AUTO_CHANNEL': '0', 'WLAN1_CHANNEL': '11', 'WLAN1_CHANNELWIDTH': '1', 'WLAN1_RFPOWER_SCALE': '0',
                       'SSID': 'NijikaWrt 5GHz', 'WLAN1_SSID': 'NijikaWrt 2.4GHz',
                       'WLAN_BAND': '204', 'WLAN1_BAND': '139', 'WLAN_OFDMA_ENABLED': '0', 'WLAN1_OFDMA_ENABLED': '0',
-                      'BEACON_INTERVAL': '100', 'DTIM_PERIOD': '1', 'WLAN1_BEACON_INTERVAL': '300', 'WLAN1_DTIM_PERIOD': '1',
+                      'BEACON_INTERVAL': '100', 'DTIM_PERIOD': '1', 'WLAN1_BEACON_INTERVAL': '100', 'WLAN1_DTIM_PERIOD': '1',
                       'WSC_DISABLE': '0', 'WLAN1_WSC_DISABLE': '0', 'MAP_CONTROLLER': '3', 'MAP_DEVICE_NAME': 'MeshAuto_5a2e',
                       'DMZ_ENABLE': '0', 'DMZ_IP': '0.0.0.0', 'DMZ_WAN': '65535',
                       'UPNP': '0', 'UPNP_EXT_ITF': '65535'}}

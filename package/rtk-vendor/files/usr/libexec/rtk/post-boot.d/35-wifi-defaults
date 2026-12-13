@@ -15,6 +15,9 @@
 #      DEVICE_WIFI_* of devices/<id>/device.conf; empty: nothing to do).
 #      B1: 802.11ax only on both bands, 160 MHz (5 GHz) and 40 MHz (2.4 GHz);
 #      OFDMA on with the 802.11ax modes, BSS colouring (nijika.wifi) stays on
+#   4  beacon interval 100 ms on a radio that still has the D-Link factory
+#      value 300 ms (2.4 GHz, WLAN1_BEACON_INTERVAL): with 300 ms beacons,
+#      WiFi scanners on clients miss the 2.4 GHz network
 # What is changed later (LuCI Network > Wireless, stock GUI) stays.
 
 . /lib/functions.sh
@@ -23,7 +26,7 @@
 
 done=$(uci -q get nijika.vendor.wifi_defaults)
 case "$done" in ''|*[!0-9]*) done=0 ;; esac
-[ "$done" -ge 3 ] && exit 0
+[ "$done" -ge 4 ] && exit 0
 vendor_up || exit 0
 
 changed=0
@@ -99,10 +102,17 @@ if [ "$done" -lt 3 ]; then
 	done
 fi
 
-uci -q set nijika.vendor.wifi_defaults=3
+# 4: beacon interval 300 ms (factory value) -> 100 ms; another value stays
+if [ "$done" -lt 4 ]; then
+	for k in BEACON_INTERVAL WLAN1_BEACON_INTERVAL; do
+		[ "$(mib_get $k)" = 300 ] && set_if $k 100
+	done
+fi
+
+uci -q set nijika.vendor.wifi_defaults=4
 uci -q commit nijika
 
 [ $changed = 1 ] || exit 0
-logger -t rtk-vendor "WiFi defaults applied (step $done -> 3)"
+logger -t rtk-vendor "WiFi defaults applied (step $done -> 4)"
 apply_after wlan
 exit 0

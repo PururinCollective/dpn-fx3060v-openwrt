@@ -919,20 +919,27 @@ t_wifi() {
 		echo "uci() { case \"\$2\" in get) cat '$D/step' 2>/dev/null ;; set) echo \"\${3#*=}\" > '$D/step' ;; esac; }"
 	} > "$D/env.sh"
 	sed '/^\. /d' "$TOP/package/rtk-vendor/files/usr/libexec/rtk/post-boot.d/35-wifi-defaults" > "$D/wd"
-	wd() { # step mode width -> set calls, one line
-		printf '%s\n' WLAN_PHY_BAND_SELECT=2 WLAN1_PHY_BAND_SELECT=1 WLAN_BAND=204 WLAN1_BAND=138 \
+	wd() { # step mode width [mib entry ...] -> set calls, one line
+		local step="$1" mode="$2" width="$3"
+		shift 3
+		printf '%s\n' "$@" WLAN_PHY_BAND_SELECT=2 WLAN1_PHY_BAND_SELECT=1 WLAN_BAND=204 WLAN1_BAND=138 \
 			WLAN_CHANNELWIDTH=2 WLAN1_CHANNELWIDTH=0 WLAN_OFDMA_ENABLED=0 WLAN1_OFDMA_ENABLED=1 \
 			WLAN_11NCOEXIST=1 WLAN1_11NCOEXIST=1 WLAN_MBSSIB_TBL.0.wlanBand=204 WLAN_MBSSIB_TBL.1.wlanBand=204 \
 			WLAN1_MBSSIB_TBL.0.wlanBand=138 WLAN_MBSSIB_TBL.0.ssid=a WLAN1_MBSSIB_TBL.0.ssid=b > "$D/mib"
-		echo "$1" > "$D/step"; : > "$D/calls"
-		NIJIKA_WIFI_MODE="$2" NIJIKA_WIFI_WIDTH="$3" "$BB" sh -c ". '$D/env.sh'; . '$D/wd'"
+		echo "$step" > "$D/step"; : > "$D/calls"
+		NIJIKA_WIFI_MODE="$mode" NIJIKA_WIFI_WIDTH="$width" "$BB" sh -c ". '$D/env.sh'; . '$D/wd'"
 		grep -v FT_ENABLE "$D/calls" | tr '\n' ';'
 	}
 	check "B1 profile: 802.11ax only on every SSID, OFDMA, 160 MHz / 40 MHz without 20/40 coexistence" sh -c "
 		[ \"$(wd 2 '5g=128 2g=128' '5g=3 2g=1')\" = 'set WLAN_BAND 128;set WLAN_MBSSIB_TBL.0.wlanBand 128;set WLAN_MBSSIB_TBL.1.wlanBand 128;set WLAN_OFDMA_ENABLED 1;set WLAN_CHANNELWIDTH 3;set WLAN1_BAND 128;set WLAN1_MBSSIB_TBL.0.wlanBand 128;set WLAN1_CHANNELWIDTH 1;set WLAN1_11NCOEXIST 0;apply wlan;' ] &&
-		[ \"\$(cat '$D/step')\" = 3 ]"
+		[ \"\$(cat '$D/step')\" = 4 ]"
 	check "empty profile (A1): step 3 changes nothing, done once" sh -c "
-		[ -z \"$(wd 2 '' '')\" ] && [ \"\$(cat '$D/step')\" = 3 ] && [ -z \"$(wd 3 '5g=128' '5g=3')\" ]"
+		[ -z \"$(wd 2 '' '')\" ] && [ \"\$(cat '$D/step')\" = 4 ] && [ -z \"$(wd 3 '5g=128' '5g=3')\" ]"
+	check "beacon interval: factory 300 ms -> 100 ms on 2.4 GHz (step 4), once" sh -c "
+		[ \"$(wd 3 '' '' BEACON_INTERVAL=100 WLAN1_BEACON_INTERVAL=300)\" = 'set WLAN1_BEACON_INTERVAL 100;apply wlan;' ] &&
+		[ \"\$(cat '$D/step')\" = 4 ] && [ -z \"$(wd 4 '' '' WLAN1_BEACON_INTERVAL=300)\" ]"
+	check "beacon interval: a value set by the user stays" sh -c "
+		[ -z \"$(wd 3 '' '' BEACON_INTERVAL=200 WLAN1_BEACON_INTERVAL=150)\" ]"
 	check "device profiles: B1 WiFi defaults, A1 stock, recorded in /etc/nijika_release" sh -c "
 		grep -qx \"DEVICE_WIFI_MODE='5g=128 2g=128'\" '$TOP/devices/dpn-fx3060v-b1/device.conf' &&
 		grep -qx \"DEVICE_WIFI_WIDTH='5g=3 2g=1'\" '$TOP/devices/dpn-fx3060v-b1/device.conf' &&

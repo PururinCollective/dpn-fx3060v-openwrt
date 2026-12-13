@@ -41,7 +41,8 @@ config vendor 'vendor'
 	# the stock configuration at first boot (1: OFDMA, 802.11r, 2.4 GHz
 	# without 802.11b; 2: band steering when the SSIDs match; 3: the device
 	# profile's WiFi mode and channel width, DEVICE_WIFI_* of
-	# devices/<id>/device.conf); delete it to write them again.
+	# devices/<id>/device.conf; 4: beacon interval 100 ms where it is still
+	# the factory 300 ms); delete it to write them again.
 	# Keep SSH/LuCI reachable from the LAN through the stock firewall.
 	option lan_mgmt '1'
 	option lan_ifname 'br0'
