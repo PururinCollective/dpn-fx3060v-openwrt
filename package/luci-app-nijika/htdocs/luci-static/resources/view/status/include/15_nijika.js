@@ -10,9 +10,9 @@
  * (luci-app-gpon 15_gpon.js) and of RemixWrt (sk-g7220-openwrt 15_aero_fibre.js).
  * Left: the ONT with its fibre, the downstream light (1490 nm, continuous) and
  * the upstream laser (1310 nm, bursts), and the PON, LOS and WAN LEDs. Right:
- * ONU state, RX power on the class B+ window, TX power, temperature of the
- * BOSA and of the CPU, CPU usage and clock, the WAN connection of the default
- * route and its traffic. Footer: release, links and details.
+ * ONU state with the CPU usage and clock, RX power on the class B+ window,
+ * TX power, temperature of the BOSA and of the CPU, the WAN connection of the
+ * default route and its traffic. Footer: release, links and details.
  *
  * Data: rpcd nijika status, cpu_status and wan_status, luci-rpc
  * getNetworkDevices. The card
@@ -192,8 +192,6 @@ var card = {
 			rx: row('rx', _('RX power')),
 			tx: row('tx', _('TX power')),
 			temp: row('temp', _('Temperature')),
-			cputemp: row('cputemp', _('Temperature')),
-			sys: row('sys', _('System')),
 			wan: row('wan', _('WAN')),
 			traffic: row('traffic', _('Traffic'))
 		};
@@ -208,7 +206,6 @@ var card = {
 			E('span', { 'class': 'nj-tk', style: 'left:' + pos(-28) }, [ '-28' ]),
 			E('span', { 'class': 'nj-tk', style: 'left:' + pos(-8) }, [ '-8 dBm' ])
 		]));
-		R.sys.node.setAttribute('title', _('CPU usage of all cores since the last refresh, and the CPU clock.'));
 		R.traffic.node.setAttribute('title', _('Counters of the Linux interface. Flows offloaded to the hardware NAT may not be counted.'));
 
 		this.art = drawing(String(board.model || 'NijikaWrt').replace(/^D-Link\s+/, ''));
@@ -216,8 +213,7 @@ var card = {
 		this.det = E('div', { 'class': 'nj-det' });
 		this.wrap = E('div', { 'class': 'nj-w' }, [ E('style', {}, CSS), nc.style(), E('div', { 'class': 'nj' }, [
 			E('div', { 'class': 'nj-art' }, [ this.art ]),
-			E('div', { 'class': 'nj-vals' }, [ R.state.node, R.rx.node, R.tx.node, R.temp.node, R.cputemp.node, R.sys.node,
-				R.wan.node, R.traffic.node ]),
+			E('div', { 'class': 'nj-vals' }, [ R.state.node, R.rx.node, R.tx.node, R.temp.node, R.wan.node, R.traffic.node ]),
 			E('div', { 'class': 'nj-foot' }, [
 				E('span', { 'class': 'nj-brand' }, [
 					E('b', { title: releaseTitle(rel) }, [ releaseText(rel, board) ]), '·',
@@ -283,10 +279,15 @@ var card = {
 		var o5 = /^O5/.test(st.state || ''), key = (st.state || '').substr(0, 2);
 		var hasRx = !los && !isNaN(rx), hasTx = !isNaN(tx);
 
-		/* ONU state */
+		/* ONU state, with the CPU usage of all cores since the last refresh
+		 * and the CPU clock */
+		var pc = this.usage(cpu.stat), mhz = +cpu.cur;
 		this.put(R.state, los ? 'err' : (o5 ? 'ok' : (/^O7/.test(st.state || '') || !st.state ? 'err' : 'warn')),
-			los ? _('Loss of signal') : (st.state || _('unknown')),
-			los ? (st.state || '') : (nc.STATE_TEXT[key] || ''));
+			(los ? _('Loss of signal') : (st.state || _('unknown'))) + (pc == null ? '' : ' / %.0f%%'.format(pc)),
+			mhz > 0 ? _('CPU %d MHz').format(mhz) : (los ? (st.state || '') : (nc.STATE_TEXT[key] || '')));
+		R.state.node.setAttribute('title', [ los ? st.state : nc.STATE_TEXT[key],
+			pc == null ? null : _('CPU usage %.0f%%').format(pc), mhz > 0 ? _('CPU clock %d MHz').format(mhz) : null
+		].filter(function(t) { return t; }).join(', '));
 
 		/* RX power */
 		var rl = hasRx ? level(rx, RX_OK_LO, RX_OK_HI, 1) : 'err';
@@ -304,19 +305,14 @@ var card = {
 		this.put(R.tx, hasTx ? level(tx, 0.5, 5, 1) : null, hasTx ? '%.1f dBm'.format(tx) : _('off'),
 			hasTx ? '1310 nm' + (st.bias_ma ? ', %s mA'.format(st.bias_ma) : '') : '');
 
-		/* temperature of the BOSA */
-		this.put(R.temp, isNaN(temp) ? null : (temp > 85 ? 'err' : (temp > 70 ? 'warn' : 'ok')),
-			isNaN(temp) ? '-' : '%.1f °C'.format(temp), _('BOSA'));
-
-		/* temperature of the CPU (thermal zone 0, no trip points) */
-		var ct = parseFloat(cpu.temp);
-		this.put(R.cputemp, isNaN(ct) ? null : (ct > 100 ? 'err' : (ct > 85 ? 'warn' : 'ok')),
-			isNaN(ct) ? '-' : '%.1f °C'.format(ct), _('CPU'));
-
-		/* CPU usage and clock */
-		var pc = this.usage(cpu.stat), mhz = +cpu.cur;
-		this.put(R.sys, pc == null ? null : (pc > 90 ? 'err' : (pc > 70 ? 'warn' : 'ok')),
-			pc == null ? '-' : '%.0f %%'.format(pc), mhz > 0 ? _('CPU %d MHz').format(mhz) : _('CPU'));
+		/* temperature of the BOSA and of the CPU (thermal zone 0, no trip
+		 * points); the dot shows the worse of the two */
+		var ct = parseFloat(cpu.temp), LV = [ null, 'ok', 'warn', 'err' ];
+		var tl = isNaN(temp) ? 0 : (temp > 85 ? 3 : (temp > 70 ? 2 : 1));
+		var cl = isNaN(ct) ? 0 : (ct > 100 ? 3 : (ct > 85 ? 2 : 1));
+		this.put(R.temp, LV[Math.max(tl, cl)],
+			(isNaN(temp) ? '-' : '%.1f °C'.format(temp)) + (isNaN(ct) ? '' : ' / %.1f °C'.format(ct)),
+			isNaN(ct) ? _('BOSA') : _('BOSA / CPU'));
 
 		/* the WAN connection of the default route */
 		var w = nc.wanDefault(wans);
