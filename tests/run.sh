@@ -1018,7 +1018,9 @@ t_helpers() {
 			[ -L '$st/etc/rc.d/K10rtk-vendor' ] && grep -q '^shutdown()' '$st/etc/init.d/rtk-vendor' &&
 			[ -x '$st/usr/libexec/rtk/vendor-shutdown' ]"
 		check "uci mirror commits configd's delayed writes before it reads flash back" sh -c "
-			awk '/push < /{p=NR} /mib commit cs now/{c=NR} /^\tdump > /{d=NR} END{exit !(p && c > p && d > c)}' '$st/usr/libexec/rtk/uci-mirror'"
+			awk '/push < /{p=NR} /if apply_after /{c=NR} /^\tdump > /{d=NR} END{exit !(p && c > p && d > c)}' '$st/usr/libexec/rtk/uci-mirror' &&
+			awk '/^apply_after\(\)/{f=1} f && /mib_commit/{m=1} f && /apply_run/{exit !m} END{exit !m}' '$st/usr/lib/nijika/apply.sh' &&
+			grep -q 'mib commit cs now' '$st/usr/lib/nijika/common.sh'"
 		check "LuCI: stock pages and the PON / Nijika menus" "$PY" -I -c "
 import json, sys
 d = json.load(open(sys.argv[1]))
