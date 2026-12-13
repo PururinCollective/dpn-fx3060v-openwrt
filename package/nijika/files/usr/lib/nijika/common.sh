@@ -80,6 +80,14 @@ mib_set() {
 	rtk /bin/flash set "$1" "$2" >/dev/null 2>&1
 }
 
+# mib_commit: write configd's running copy to flash now. `flash set`
+# changes the running copy at once, configd commits it to flash about 5 s
+# after the last write ("delay mib commit"), and until then `flash get`
+# (mib_get, the LuCI pages) returns the old value.
+mib_commit() {
+	rtk /bin/mib commit cs now >/dev/null 2>&1
+}
+
 # easymesh_backhaul -> the EasyMesh backhaul radio of the stock
 # configuration, as the stock WLAN > EasyMesh page shows it (boa
 # checkWrite "backhaul_link"): 0 wlan0 (5 GHz), 1 wlan1 (2.4 GHz), 3 both

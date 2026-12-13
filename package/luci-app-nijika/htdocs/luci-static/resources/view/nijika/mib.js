@@ -9,7 +9,7 @@
 /*
  * Browser/editor for the stock Realtek configuration database (MIB):
  * scalar values (`flash all`) and chain tables (`flash get <TBL>`).
- * Writes use `flash set` (configd commits them to flash); keys a stock web form
+ * Writes use `flash set`, then `mib commit cs now`; keys a stock web form
  * applies live (WAN, firewall, LAN, WiFi, GPON) are applied the same way,
  * the rest after a reboot.
  */
@@ -107,7 +107,7 @@ return view.extend({
 			nc.style(),
 			E('h2', {}, _('MIB Browser')),
 			E('div', { 'class': 'cbi-map-descr' }, [
-				_('This page shows the stock Realtek configuration database (MIB) and is used to change single keys. A change is saved like `flash set` (the stock configd writes it to flash shortly after, and before a reboot). WAN, firewall, LAN, WiFi and GPON keys are applied to the running stack as on the stock GUI; other keys take effect after a reboot.'),
+				_('This page shows the stock Realtek configuration database (MIB) and is used to change single keys. A change is saved like `flash set` and written to flash at once. WAN, firewall, LAN, WiFi and GPON keys are applied to the running stack as on the stock GUI; other keys take effect after a reboot.'),
 				' ', E('strong', {}, _('A wrong value can make the device unreachable. Use Quick Setup for the common settings.'))
 			]),
 			E('div', { 'class': 'cbi-section' }, [

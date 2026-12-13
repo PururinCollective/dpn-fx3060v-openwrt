@@ -9,7 +9,9 @@
 #   apply_area KEY        area of a flash key (see below)
 #   apply_before AREA...  before the keys are written (a WAN connection is
 #                         taken down with its old settings)
-#   apply_after AREA...   after writing; returns 1 when an area needs a reboot
+#   apply_after AREA...   after writing: commit to flash (mib_commit), then
+#                         apply; returns 1 when an area needs a reboot
+#   apply_run AREA...     the same without the commit
 #
 # Areas, in the order they are applied:
 #   wanmode:<n> connection mode of record n changed: rtk-apply wan-mode
@@ -113,10 +115,18 @@ apply_before() {
 	done
 }
 
+# apply_after commits the written keys to flash first (mib_commit): the
+# areas below and the callers read them back with mib_get.
+apply_after() {
+	[ $# -eq 0 ] || mib_commit
+	apply_run "$@"
+}
+
+# apply_run AREA...: apply_after without the commit.
 # GPON as formgponConf: the LOID goes to OMCI at once, a new PLOAM
 # password re-registers, a change of LOID, device type or OLT mode ends
 # with restartOMCIsettings.
-apply_after() {
+apply_run() {
 	local a loid pw omci=0 reboot=0
 	if ! apply_enabled; then
 		[ $# -eq 0 ]

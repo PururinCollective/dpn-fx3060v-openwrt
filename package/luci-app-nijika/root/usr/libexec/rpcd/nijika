@@ -125,11 +125,14 @@ m_mib_get() {
 	json_dump
 }
 
-# apply_detached AREA...: apply after the reply went out (a WiFi or WAN
-# restart can outlast the LuCI call)
+# apply_detached AREA...: commit the written keys to flash, then apply
+# after the reply went out (a WiFi or WAN restart can outlast the LuCI
+# call). The commit comes first: the page reloads its values with
+# `flash get` right after the reply.
 apply_detached() {
 	[ $# -gt 0 ] || return 0
-	( sleep 1; apply_after "$@" ) </dev/null >/dev/null 2>&1 &
+	mib_commit
+	( sleep 1; apply_run "$@" ) </dev/null >/dev/null 2>&1 &
 }
 
 # reply fields: applied areas, reboot_required
@@ -647,9 +650,6 @@ m_portfw_set() {
 	done < "$vals"
 	rm -f "$vals"
 	mib_set PORT_FW_ENABLE "$( [ "$en" = 1 ] || [ "$en" = true ] && echo 1 || echo 0)"
-	# configd keeps writes in RAM and `flash get` (PORT_FW_ENABLE) reads
-	# flash: without the commit the page's reload would show the old switch
-	rtk /bin/mib commit cs now >/dev/null 2>&1
 	apply_detached portfw
 	json_init
 	json_add_int ok "$ok"
@@ -934,7 +934,6 @@ m_qos_set() {
 	[ ! -f "$dir/rules" ] || chain_rewrite IP_QOS_TBL "$dir/rules" || { rm -rf "$dir"; err "the stock classification table is full or refused a rule"; }
 	[ ! -f "$dir/tc" ] || chain_rewrite IP_QOS_TC_TBL "$dir/tc" || { rm -rf "$dir"; err "the stock traffic control table is full or refused a rule"; }
 	rm -rf "$dir"
-	rtk /bin/mib commit cs now >/dev/null 2>&1
 	apply_detached qos
 	json_init
 	json_add_boolean ok 1
