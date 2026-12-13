@@ -112,10 +112,15 @@ limitations of stage 1.
   * Services > DDNS: see above; status per entry, *Update now*.
   * Services > WireGuard: see above; handshakes and traffic per peer.
   * PON > Authentication: LOID, PLOAM, device type, OLT mode.
-* **Status > Overview**: System, memory and storage, then Fibre (GPON): the
-  ONT drawn with its fibre and live 1490/1310 nm light, ONU state, RX power on
-  the class B+ window, TX power, temperature, the WAN connection of the
-  default route and its traffic. Then the WAN connections (type, VLAN,
+* **Status > Overview**: System, memory and storage, with the ONT card under
+  System (Footstrap: cards of one row have the same height): Vendor ID,
+  version and serial number of the ONT (ME 256), OLT Vendor ID, Equipment ID
+  and version of the OLT (ME 131), and the VLANs the OLT provisioned with the
+  UNI they apply to, PPTP or VEIP (ME 171, read every 30 s). Then Fibre
+  (GPON): the ONT drawn with its fibre and live 1490/1310 nm light, ONU
+  state, RX power on the class B+ window, TX power, temperature of the BOSA
+  and of the CPU, CPU usage and clock, the WAN connection of the default
+  route and its traffic. Then the WAN connections (type, VLAN,
   addresses, status, traffic). Traffic is read from the Linux interface
   counters: flows offloaded to the hardware NAT may not be counted.
 * **Footstrap theme** (the default LuCI theme):

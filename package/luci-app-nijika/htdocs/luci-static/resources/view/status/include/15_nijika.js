@@ -11,10 +11,11 @@
  * Left: the ONT with its fibre, the downstream light (1490 nm, continuous) and
  * the upstream laser (1310 nm, bursts), and the PON, LOS and WAN LEDs. Right:
  * ONU state, RX power on the class B+ window, TX power, temperature of the
- * BOSA, the WAN connection of the default route and its traffic. Footer:
- * release, links and details.
+ * BOSA and of the CPU, CPU usage and clock, the WAN connection of the default
+ * route and its traffic. Footer: release, links and details.
  *
- * Data: rpcd nijika status and wan_status, luci-rpc getNetworkDevices. The card
+ * Data: rpcd nijika status, cpu_status and wan_status, luci-rpc
+ * getNetworkDevices. The card
  * is built once and updated in place: a re-inserted node restarts the
  * animation. The style sheet stays in the card: the Footstrap router keeps a
  * style sheet in #view. Motion is CSS transform and opacity only, off with
@@ -172,7 +173,7 @@ function rate(bps) {
 }
 
 var card = {
-	wrap: null, rows: null, art: null, prev: null, rx: null, tx: null,
+	wrap: null, rows: null, art: null, prev: null, rx: null, tx: null, cpuPrev: null,
 
 	build: function(board, rel) {
 		function row(key, label) {
@@ -191,6 +192,8 @@ var card = {
 			rx: row('rx', _('RX power')),
 			tx: row('tx', _('TX power')),
 			temp: row('temp', _('Temperature')),
+			cputemp: row('cputemp', _('Temperature')),
+			sys: row('sys', _('System')),
 			wan: row('wan', _('WAN')),
 			traffic: row('traffic', _('Traffic'))
 		};
@@ -205,6 +208,7 @@ var card = {
 			E('span', { 'class': 'nj-tk', style: 'left:' + pos(-28) }, [ '-28' ]),
 			E('span', { 'class': 'nj-tk', style: 'left:' + pos(-8) }, [ '-8 dBm' ])
 		]));
+		R.sys.node.setAttribute('title', _('CPU usage of all cores since the last refresh, and the CPU clock.'));
 		R.traffic.node.setAttribute('title', _('Counters of the Linux interface. Flows offloaded to the hardware NAT may not be counted.'));
 
 		this.art = drawing(String(board.model || 'NijikaWrt').replace(/^D-Link\s+/, ''));
@@ -212,7 +216,8 @@ var card = {
 		this.det = E('div', { 'class': 'nj-det' });
 		this.wrap = E('div', { 'class': 'nj-w' }, [ E('style', {}, CSS), nc.style(), E('div', { 'class': 'nj' }, [
 			E('div', { 'class': 'nj-art' }, [ this.art ]),
-			E('div', { 'class': 'nj-vals' }, [ R.state.node, R.rx.node, R.tx.node, R.temp.node, R.wan.node, R.traffic.node ]),
+			E('div', { 'class': 'nj-vals' }, [ R.state.node, R.rx.node, R.tx.node, R.temp.node, R.cputemp.node, R.sys.node,
+				R.wan.node, R.traffic.node ]),
 			E('div', { 'class': 'nj-foot' }, [
 				E('span', { 'class': 'nj-brand' }, [
 					E('b', { title: releaseTitle(rel) }, [ releaseText(rel, board) ]), '·',
@@ -257,7 +262,22 @@ var card = {
 		this.prev = { ifname: ifname, t: t, rx: rxb, tx: txb };
 	},
 
-	update: function(st, wans, devs) {
+	/* CPU usage in percent: the change of the busy jiffies over the change of
+	 * all jiffies between two readings of /proc/stat (cpu_status stat) */
+	usage: function(stat) {
+		var p = this.cpuPrev, busy = stat ? Number(stat[0]) : NaN, total = stat ? Number(stat[1]) : NaN, pc = null;
+
+		if (!isFinite(busy) || !isFinite(total)) {
+			this.cpuPrev = null;
+			return null;
+		}
+		if (p && total > p.total && busy >= p.busy)
+			pc = Math.min(100, (busy - p.busy) * 100 / (total - p.total));
+		this.cpuPrev = { busy: busy, total: total };
+		return pc;
+	},
+
+	update: function(st, wans, devs, cpu) {
 		var R = this.rows, self = this;
 		var los = !!st.los, rx = parseFloat(st.rx_dbm), tx = parseFloat(st.tx_dbm), temp = parseFloat(st.temp_c);
 		var o5 = /^O5/.test(st.state || ''), key = (st.state || '').substr(0, 2);
@@ -287,6 +307,16 @@ var card = {
 		/* temperature of the BOSA */
 		this.put(R.temp, isNaN(temp) ? null : (temp > 85 ? 'err' : (temp > 70 ? 'warn' : 'ok')),
 			isNaN(temp) ? '-' : '%.1f °C'.format(temp), _('BOSA'));
+
+		/* temperature of the CPU (thermal zone 0, no trip points) */
+		var ct = parseFloat(cpu.temp);
+		this.put(R.cputemp, isNaN(ct) ? null : (ct > 100 ? 'err' : (ct > 85 ? 'warn' : 'ok')),
+			isNaN(ct) ? '-' : '%.1f °C'.format(ct), _('CPU'));
+
+		/* CPU usage and clock */
+		var pc = this.usage(cpu.stat), mhz = +cpu.cur;
+		this.put(R.sys, pc == null ? null : (pc > 90 ? 'err' : (pc > 70 ? 'warn' : 'ok')),
+			pc == null ? '-' : '%.0f %%'.format(pc), mhz > 0 ? _('CPU %d MHz').format(mhz) : _('CPU'));
 
 		/* the WAN connection of the default route */
 		var w = nc.wanDefault(wans);
@@ -334,7 +364,8 @@ return baseclass.extend({
 			nc.wanStatus(),
 			nc.netDevices(),
 			card.wrap ? null : L.resolveDefault(callBoard(), {}),
-			card.wrap ? null : L.resolveDefault(callRelease(), {})
+			card.wrap ? null : L.resolveDefault(callRelease(), {}),
+			L.resolveDefault(nc.callCpuStatus(), {})
 		]);
 	},
 
@@ -345,7 +376,7 @@ return baseclass.extend({
 
 		if (!card.wrap)
 			card.build(data[3] || {}, data[4] || {});
-		card.update(st, data[1] || [], data[2] || {});
+		card.update(st, data[1] || [], data[2] || {}, data[5] || {});
 		/* the same node every poll, inserted only when not in the page yet */
 		return card.wrap.isConnected ? null : card.wrap;
 	}

@@ -204,7 +204,9 @@ def nijika_call(method, args):
         freq = UCI['nijika'].get('cpu', {}).get('freq', 'default')
         cur = 1000 if freq == 'default' else int(freq)
         return {'supported': True, 'setting': freq, 'cur': cur, 'boot': 1000, 'governor': 'userspace',
-                'trial': cur > 1000, 'available': [400, 625, 700, 800, 900, 1000, 1100, 1200], 'temp': 52.4}
+                'trial': cur > 1000, 'available': [400, 625, 700, 800, 900, 1000, 1100, 1200], 'temp': 52.4,
+                # /proc/stat jiffies of 4 CPUs at 100 Hz, about 12 % busy
+                'stat': [int((time.time() - BOOT) * 48) + 90000, int((time.time() - BOOT) * 400) + 900000]}
     if method == 'wg_status':
         now = int(time.time())
         pk = [v.get('public_key') for v in UCI['nijika'].values() if v.get('.type') == 'wireguard_peer']

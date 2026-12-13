@@ -1971,10 +1971,14 @@ UCI
 	cf json > "$D/json"
 	pyjson "json: status for LuCI (rpcd cpu_status)" "$D/json" \
 		"d['supported'] and d['cur'] == 1000 and d['boot'] == 1000 and d['setting'] == '1100' and d['available'][0] == 1200 and len(d['available']) == 8 and d['temp'] == 52.4 and not d['trial']"
+	pyjson "json: CPU usage counters of /proc/stat (busy, total)" "$D/json" \
+		"len(d['stat']) == 2 and 0 <= d['stat'][0] <= d['stat'][1] and d['stat'][1] > 0"
 	rm -rf "$P"
-	check "no cpufreq in the kernel: apply does nothing, json says so" sh -c "
-		PATH='$D/bin':\$PATH; '$BB' sh '$D/cpufreq' apply boot &&
-		[ \"\$('$BB' sh '$D/cpufreq' json)\" = '{\"supported\":false}' ]"
+	check "no cpufreq in the kernel: apply does nothing" sh -c "
+		PATH='$D/bin':\$PATH; '$BB' sh '$D/cpufreq' apply boot"
+	PATH="$D/bin:$PATH" "$BB" sh "$D/cpufreq" json > "$D/json"
+	pyjson "no cpufreq in the kernel: json says so, temperature and usage kept" "$D/json" \
+		"d['supported'] is False and d['temp'] == 52.4 and len(d['stat']) == 2"
 
 	check "service enabled, setting kept on upgrade, LuCI and ACL wired" sh -c "
 		grep -q '^for svc in .* nijika-cpufreq[ ;]' '$TOP/scripts/assemble.sh' &&
