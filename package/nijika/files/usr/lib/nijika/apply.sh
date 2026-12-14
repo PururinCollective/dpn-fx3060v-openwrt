@@ -45,7 +45,29 @@ apply_enabled() {
 # rtk_apply COMMAND [ARG]  (only the command is logged: ARG may be a secret)
 rtk_apply() {
 	logger -t rtk-apply "$1${2:+ ...}"
+	[ "$1" = lan ] && lan_dhcpc_stop
 	rtk /bin/rtk-apply "$@" >/dev/null 2>&1
+}
+
+# The LAN DHCP client (DHCP_MODE 3, the EasyMesh agent role) runs on br0
+# with the PID file udhcpc.pid.br0. As formDhcpd and formMultiAP do on a
+# change of the DHCP mode: a LAN that is no longer a DHCP client stops it
+# before rtk-apply lan restores the LAN address and starts the DHCP
+# server. Without this the client stays on the gateway and a DHCP server
+# on the LAN can replace the LAN address.
+lan_dhcpc_stop() {
+	local f="$RTK/var/run/udhcpc.pid.br0" pid mode
+	[ -f "$f" ] || return 0
+	mode=$(mib_get DHCP_MODE)
+	[ "$mode" = 3 ] && return 0
+	read -r pid < "$f"
+	case "$pid" in ''|*[!0-9]*) pid= ;; esac
+	# a stale PID file names another process
+	if [ -n "$pid" ] && tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null | grep -q 'udhcpc.* br0'; then
+		logger -t rtk-apply "LAN DHCP client stopped (DHCP_MODE $mode)"
+		kill "$pid" 2>/dev/null
+	fi
+	rm -f "$f"
 }
 
 apply_area() {
