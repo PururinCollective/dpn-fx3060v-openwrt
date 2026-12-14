@@ -9,8 +9,10 @@
  * (rpcd wan_status): connection, type and VLAN, IPv4 and IPv6, status, and the
  * traffic of the Linux interface (luci-rpc getNetworkDevices). OpenWrt's
  * Network card knows only the interfaces of netifd, and the stock stack runs
- * the WAN.
+ * the WAN. Not shown on a mesh node.
  */
+
+var section = null;
 
 var STATE = {
 	up: [ '#2fbf71', _('up') ], connecting: [ '#f0a020', _('connecting') ],
@@ -39,14 +41,29 @@ function lines(values) {
 return baseclass.extend({
 	title: _('WAN'),
 
+	/* the section of this include, found by what it showed last */
+	hideSection: function() {
+		var sec = section && section.closest('.cbi-section');
+		if (sec)
+			sec.style.display = 'none';
+	},
+
 	load: function() {
-		return Promise.all([ nc.wanStatus(), nc.netDevices() ]);
+		return nc.meshNode().then(function(mn) {
+			return mn.node ? [ [], {}, true ] : Promise.all([ nc.wanStatus(), nc.netDevices(), false ]);
+		});
 	},
 
 	render: function(data) {
 		var wans = L.toArray(data[0]), devs = data[1] || {};
+
+		/* a mesh node has no WAN: the section stays hidden */
+		if (data[2]) {
+			this.hideSection();
+			return null;
+		}
 		if (!wans.length)
-			return E('em', {}, _('No WAN connection in the stock configuration.'));
+			return section = E('em', {}, _('No WAN connection in the stock configuration.'));
 
 		var titles = [ _('Connection'), _('Type'), 'IPv4', 'IPv6', _('Status'), _('Traffic') ];
 		var rows = wans.map(function(w) {
@@ -77,7 +94,7 @@ return baseclass.extend({
 			]);
 		});
 
-		return E('table', { 'class': 'table' }, [
+		return section = E('table', { 'class': 'table' }, [
 			E('tr', { 'class': 'tr table-titles' }, titles.map(function(t) { return E('th', { 'class': 'th' }, t); }))
 		].concat(rows));
 	}

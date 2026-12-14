@@ -15,7 +15,8 @@
  * null).
  *
  * Data: rpcd nijika olt (four omcicli queries), read every OLT_TTL ms and not
- * on every poll; wan_status for the WAN connection of a VLAN.
+ * on every poll; wan_status for the WAN connection of a VLAN. No rows on a
+ * mesh node (nijika.common meshNode).
  */
 
 var OLT_TTL = 30000;
@@ -142,18 +143,24 @@ return baseclass.extend({
 	title: _('OLT'),
 
 	load: function() {
-		var now = Date.now();
+		return nc.meshNode().then(function(mn) {
+			var now = Date.now();
 
-		if (!olt || now - oltAt > OLT_TTL) {
-			oltAt = now;
-			olt = L.resolveDefault(nc.callOlt(), {}).then(function(r) {
-				/* read again on the next poll after an error */
-				if (!r || r.error)
-					oltAt = 0;
-				return r || {};
-			});
-		}
-		return Promise.all([ olt, nc.wanStatus() ]);
+			/* a mesh node has no OLT */
+			if (mn.node)
+				return [ null, [], true ];
+
+			if (!olt || now - oltAt > OLT_TTL) {
+				oltAt = now;
+				olt = L.resolveDefault(nc.callOlt(), {}).then(function(r) {
+					/* read again on the next poll after an error */
+					if (!r || r.error)
+						oltAt = 0;
+					return r || {};
+				});
+			}
+			return Promise.all([ olt, nc.wanStatus(), false ]);
+		});
 	},
 
 	render: function(data) {
@@ -164,6 +171,8 @@ return baseclass.extend({
 
 		/* a hidden System section keeps its table: the rows of the last poll go */
 		table.querySelectorAll('.nj-sysrow').forEach(function(tr) { tr.remove(); });
+		if (data && data[2])
+			return null;
 
 		g131 = ((o.me131 || {}).instances || [])[0];
 		vendor = meText(o.me131, 'OltVendorId');

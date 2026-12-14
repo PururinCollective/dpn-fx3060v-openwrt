@@ -51,7 +51,12 @@ hw_phy_ids() {
 	done
 	echo "$out"
 }
-omcicli() { rtk /bin/omcicli "$@" 2>/dev/null; }
+# omcicli waits for the answer of omci_app: without omci_app it does not
+# return, and the rpcd call that asked holds the Status page
+omcicli() {
+	pidof omci_app >/dev/null || return 1
+	rtk /bin/omcicli "$@" 2>/dev/null
+}
 
 # --- MIB (flash) -------------------------------------------------------------
 

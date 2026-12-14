@@ -14,8 +14,14 @@
  * TX power, temperature of the BOSA and of the CPU, the WAN connection of the
  * default route and its traffic. Footer: release, links and details.
  *
- * Data: rpcd nijika status, cpu_status and wan_status, luci-rpc
- * getNetworkDevices. The card
+ * On a mesh node (EasyMesh agent, nijika.common meshNode) the section is
+ * the Mesh card instead: this unit with its backhaul to the controller, the
+ * role, backhaul link, signal and link rate, LAN address, CPU, WiFi clients
+ * and the traffic of the backhaul. A mesh node has no fibre: no PON or OMCI
+ * method is called there.
+ *
+ * Data: rpcd nijika status, cpu_status, wan_status and mesh_status, luci-rpc
+ * getNetworkDevices. Each card
  * is built once and updated in place: a re-inserted node restarts the
  * animation. The style sheet stays in the card: the Footstrap router keeps a
  * style sheet in #view. Motion is CSS transform and opacity only, off with
@@ -108,7 +114,16 @@ var CSS = '\
 .ng[data-light="1"] .ng-glow{opacity:.35;animation:ng-pulse 2.4s ease-in-out infinite}\
 @keyframes ng-pulse{50%{opacity:.12}}\
 .ng:not([data-light="1"]) .ng-ds,.ng:not([data-tx="1"]) .ng-us{display:none}\
-@media (prefers-reduced-motion:reduce){.ng-ds .p,.ng-us .p,.ng-led.warn,.ng[data-light="1"] .ng-glow{animation:none}.nj-mk{transition:none}}\
+.ng-ctl{fill:currentColor;fill-opacity:.05;stroke:currentColor;stroke-opacity:.3;stroke-width:1.2}\
+.ng-cable{fill:none;stroke:currentColor;stroke-opacity:.18;stroke-width:3;stroke-linecap:round}\
+.ng-air{fill:none;stroke:currentColor;stroke-opacity:.18;stroke-width:1.6;stroke-dasharray:2 5;stroke-linecap:round}\
+.ng[data-bh="wired"] .ng-cable{stroke:#2fa46a;stroke-opacity:.85}\
+.ng[data-bh="wifi"] .ng-air{stroke:#16a5c9;stroke-opacity:.8}\
+.ng-bh circle{fill:#22c3ee;filter:drop-shadow(0 0 3px #22c3ee)}\
+.ng-bh .p{animation:ng-bh 1.6s linear infinite;animation-delay:calc(var(--k) * -1.6s)}\
+@keyframes ng-bh{from{transform:translateX(0);opacity:0}15%{opacity:1}85%{opacity:1}to{transform:translateX(52px);opacity:0}}\
+.ng:not([data-bh]) .ng-bh{display:none}.ng[data-bh="wired"] .ng-bh{transform:translateY(12px)}\
+@media (prefers-reduced-motion:reduce){.ng-ds .p,.ng-us .p,.ng-bh .p,.ng-led.warn,.ng[data-light="1"] .ng-glow{animation:none}.nj-mk{transition:none}}\
 ';
 
 function svg(tag, attrs, children) {
@@ -155,6 +170,49 @@ function drawing(model) {
 	].concat(led(146, 'PON'), led(202, 'LOS'), led(258, 'WAN')));
 }
 
+/* the mesh node: the controller on the left, the backhaul (a cable or the
+ * air) to this unit, LEDs on the front, WiFi above */
+function meshDrawing(model) {
+	var bh = svg('g', { 'class': 'ng-bh' }), k;
+
+	for (k = 0; k < 4; k++)
+		bh.appendChild(svg('g', { 'class': 'p', style: '--k:' + (k / 4) }, [ svg('circle', { cx: 44, cy: 78, r: 2.4 }) ]));
+
+	function led(x, name) {
+		return [ svg('circle', { 'class': 'ng-led', 'data-led': name, cx: x, cy: 112, r: 3.2 }),
+			svg('text', { 'class': 'ng-ledl', x: x, y: 125, 'text-anchor': 'middle' }, [ name ]) ];
+	}
+
+	return svg('svg', { 'class': 'ng', viewBox: '0 0 310 140', role: 'img', 'aria-label': model }, [
+		svg('rect', { 'class': 'ng-ctl', x: 2, y: 56, width: 40, height: 44, rx: 6 }),
+		svg('text', { 'class': 'ng-ledl', x: 22, y: 82, 'text-anchor': 'middle' }, [ 'CTRL' ]),
+		svg('path', { 'class': 'ng-cable', d: 'M42,90 L100,90' }),
+		svg('path', { 'class': 'ng-air', d: 'M42,78 L100,78' }),
+		bh,
+		svg('rect', { 'class': 'ng-shell', x: 100, y: 34, width: 204, height: 98, rx: 12 }),
+		svg('rect', { 'class': 'ng-face', x: 108, y: 100, width: 188, height: 28, rx: 6 }),
+		svg('text', { 'class': 'ng-brand', x: 296, y: 58, 'text-anchor': 'end' }, [ model ]),
+		svg('text', { 'class': 'ng-txt', x: 296, y: 72, 'text-anchor': 'end' }, [ 'MESH NODE' ]),
+		svg('path', { 'class': 'ng-wifi', d: 'M190,24 a14,14 0 0 1 20,0 M184,18 a22,22 0 0 1 32,0 M178,12 a30,30 0 0 1 44,0' }),
+		svg('circle', { cx: 200, cy: 28, r: 2.2, fill: 'currentColor', 'fill-opacity': '.4' })
+	].concat(led(146, 'MESH'), led(202, 'LINK'), led(258, 'LAN')));
+}
+
+/* a value row: label, status dot, value, sub line */
+function mkRow(key, label) {
+	var dot = E('span', { 'class': 'nj-dot none' }), val = E('span', {}, [ '-' ]);
+	var lbl = E('div', { 'class': 'nj-l' }, [ label ]), sub = E('div', { 'class': 'nj-s' }, [ ' ' ]);
+	return { node: E('div', { 'class': 'nj-v', 'data-row': key }, [ lbl, E('div', { 'class': 'nj-n' }, [ dot, val ]), sub ]),
+		dot: dot, val: val, lbl: lbl, sub: sub };
+}
+
+/* the title of the Overview section of a card */
+function sectionTitle(el, text) {
+	var sec = el.closest('.cbi-section'), h = sec && sec.querySelector('.cbi-title h3');
+	if (h && h.firstChild && h.firstChild.nodeType == 3 && h.firstChild.data != text)
+		h.firstChild.data = text;
+}
+
 function pos(dbm) {
 	return ((Math.max(RX_LO, Math.min(RX_HI, dbm)) - RX_LO) / (RX_HI - RX_LO) * 100).toFixed(2) + '%';
 }
@@ -176,12 +234,7 @@ var card = {
 	wrap: null, rows: null, art: null, prev: null, rx: null, tx: null, cpuPrev: null,
 
 	build: function(board, rel) {
-		function row(key, label) {
-			var dot = E('span', { 'class': 'nj-dot none' }), val = E('span', {}, [ '-' ]);
-			var lbl = E('div', { 'class': 'nj-l' }, [ label ]), sub = E('div', { 'class': 'nj-s' }, [ ' ' ]);
-			return { node: E('div', { 'class': 'nj-v', 'data-row': key }, [ lbl, E('div', { 'class': 'nj-n' }, [ dot, val ]), sub ]),
-				dot: dot, val: val, lbl: lbl, sub: sub };
-		}
+		var row = mkRow;
 
 		function zone(a, z, c) {
 			return E('span', { 'class': 'nj-z', style: 'left:%s;right:calc(100%% - %s);background:%s'.format(pos(a), pos(z), c) });
@@ -351,29 +404,169 @@ var card = {
 	}
 };
 
+/* WiFi signal of the backhaul station, dBm */
+function signalLevel(dbm) {
+	return dbm >= -67 ? 'ok' : (dbm >= -75 ? 'warn' : 'err');
+}
+
+function band(freq) {
+	var f = +freq;
+	return f >= 5925 ? '6 GHz' : (f >= 5000 ? '5 GHz' : (f > 0 ? '2.4 GHz' : ''));
+}
+
+/* the Mesh card of a mesh node (EasyMesh agent) */
+var mesh = {
+	wrap: null, rows: null, art: null, prev: null, rx: null, tx: null, cpuPrev: null,
+
+	put: card.put,
+	rates: card.rates,
+	usage: card.usage,
+
+	build: function(board, rel) {
+		var R = this.rows = {
+			role: mkRow('role', _('EasyMesh role')),
+			backhaul: mkRow('backhaul', _('Backhaul')),
+			signal: mkRow('signal', _('Signal')),
+			rate: mkRow('rate', _('Link rate')),
+			lan: mkRow('lan', _('LAN')),
+			cpu: mkRow('cpu', _('CPU')),
+			clients: mkRow('clients', _('WiFi clients')),
+			traffic: mkRow('traffic', _('Traffic'))
+		};
+
+		R.traffic.node.setAttribute('title', _('Counters of the Linux interface of the backhaul.'));
+		this.art = meshDrawing(String(board.model || 'NijikaWrt').replace(/^D-Link\s+/, ''));
+		this.name = E('span', { 'class': 'nj-sn' });
+		this.det = E('div', { 'class': 'nj-det' });
+		this.wrap = E('div', { 'class': 'nj-w' }, [ E('style', {}, CSS), nc.style(), E('div', { 'class': 'nj' }, [
+			E('div', { 'class': 'nj-art' }, [ this.art ]),
+			E('div', { 'class': 'nj-vals' }, Object.keys(R).map(function(k) { return R[k].node; })),
+			E('div', { 'class': 'nj-foot' }, [
+				E('span', { 'class': 'nj-brand' }, [
+					E('b', { title: releaseTitle(rel) }, [ releaseText(rel, board) ]), '·',
+					E('a', { href: L.url('admin/network/wlan') }, [ _('Wireless') + ' ›' ]), '·',
+					E('a', { href: L.url('admin/network/lan') }, [ _('LAN') + ' ›' ]) ]),
+				this.name ]),
+			this.det ]) ]);
+	},
+
+	led: card.led,
+
+	update: function(m, devs, cpu) {
+		var R = this.rows, lan = m.lan || {}, link = m.link || null, running = L.toArray(m.running);
+		var agent = running.indexOf('map_agent') >= 0, wired = !link && !!lan.gw4;
+		var sig = link ? parseFloat(link.signal) : NaN;
+
+		/* role: the stock map_agent runs it */
+		this.put(R.role, agent ? 'ok' : 'err', m.role == 'auto' ? _('Agent (auto)') : _('Agent'),
+			agent ? _('map_agent running') : _('map_agent not running'));
+
+		/* backhaul: the WiFi station connected to the backhaul BSS of the
+		 * controller, else the LAN port when the LAN has an address of the
+		 * controller's DHCP server */
+		if (link)
+			this.put(R.backhaul, 'ok', _('WiFi %s').format(band(link.freq)).trim(), link.ssid || link.bssid || '');
+		else if (wired)
+			this.put(R.backhaul, 'ok', _('Ethernet'), _('LAN port'));
+		else
+			this.put(R.backhaul, 'err', _('Not connected'), m.backhaul == '1' ? _('WiFi 2.4 GHz configured') :
+				(m.backhaul == '3' ? _('WiFi auto configured') : _('WiFi 5 GHz configured')));
+
+		this.put(R.signal, isNaN(sig) ? null : signalLevel(sig), isNaN(sig) ? '-' : '%d dBm'.format(sig),
+			link ? [ link.bssid, link.freq ? link.freq + ' MHz' : null ].filter(function(t) { return t; }).join(', ') : '');
+
+		this.put(R.rate, null, link && (link.tx_rate || link.rx_rate) ?
+			E('span', {}, [ E('span', { 'class': 'nj-us' }, [ '↑ ' ]), link.tx_rate || '-', '  ',
+				E('span', { 'class': 'nj-ds' }, [ '↓ ' ]), link.rx_rate || '-' ]) : '-',
+			link && (link.tx_rate || link.rx_rate) ? _('Mbit/s, %s').format(link.ifname) : '');
+
+		/* the LAN: a DHCP client of the controller */
+		this.put(R.lan, lan.ip4 ? 'ok' : 'err', lan.ip4 ? (lan.prefix4 ? '%s/%s'.format(lan.ip4, lan.prefix4) : lan.ip4) : _('No address'),
+			lan.gw4 ? _('Controller %s').format(lan.gw4) : (lan.dhcp ? _('DHCP client') : ''));
+
+		/* CPU usage since the last refresh, temperature and clock */
+		var pc = this.usage(cpu.stat), mhz = +cpu.cur, ct = parseFloat(cpu.temp);
+		this.put(R.cpu, isNaN(ct) ? null : (ct > 100 ? 'err' : (ct > 85 ? 'warn' : 'ok')),
+			(pc == null ? '-' : '%.0f%%'.format(pc)) + (isNaN(ct) ? '' : ' / %.1f °C'.format(ct)),
+			mhz > 0 ? _('CPU %d MHz').format(mhz) : '');
+
+		this.put(R.clients, null, String(m.clients != null ? m.clients : '-'), _('stations on the access points'));
+
+		/* traffic of the backhaul interface, else of the LAN bridge */
+		var ifname = link ? link.ifname : (lan.ifname || 'br0');
+		this.rates(ifname, devs[ifname]);
+		this.put(R.traffic, null, E('span', {}, [ E('span', { 'class': 'nj-ds' }, [ '↓ ' ]), rate(this.rx), '  ',
+			E('span', { 'class': 'nj-us' }, [ '↑ ' ]), rate(this.tx) ]),
+			_('%s interface counters').format(ifname));
+
+		/* the drawing */
+		if (link || wired)
+			this.art.setAttribute('data-bh', link ? 'wifi' : 'wired');
+		else
+			this.art.removeAttribute('data-bh');
+		this.led('MESH', agent ? 'ok' : 'err');
+		this.led('LINK', (link || wired) ? 'ok' : 'warn');
+		this.led('LAN', lan.ip4 ? 'ok' : null);
+
+		this.name.textContent = m.name ? _('Device name %s').format(m.name) : '';
+		this.det.replaceChildren.apply(this.det, running.map(function(d) { return E('span', {}, [ d ]); }));
+	}
+};
+
+var boardP = null, relP = null;
+
 return baseclass.extend({
 	title: _('Fibre (GPON)'),
 
 	load: function() {
-		return Promise.all([
-			L.resolveDefault(nc.callStatus(), {}),
-			nc.wanStatus(),
-			nc.netDevices(),
-			card.wrap ? null : L.resolveDefault(callBoard(), {}),
-			card.wrap ? null : L.resolveDefault(callRelease(), {}),
-			L.resolveDefault(nc.callCpuStatus(), {})
-		]);
+		if (!boardP) {
+			boardP = L.resolveDefault(callBoard(), {});
+			relP = L.resolveDefault(callRelease(), {});
+		}
+
+		return nc.meshNode().then(function(mn) {
+			/* a mesh node: no PON, no OMCI, no WAN */
+			if (mn.node)
+				return Promise.all([ mn, null, null, nc.netDevices(), boardP, relP, L.resolveDefault(nc.callCpuStatus(), {}) ]);
+
+			return Promise.all([
+				mn,
+				L.resolveDefault(nc.callStatus(), {}),
+				nc.wanStatus(),
+				nc.netDevices(),
+				boardP,
+				relP,
+				L.resolveDefault(nc.callCpuStatus(), {})
+			]);
+		});
 	},
 
 	render: function(data) {
-		var st = data[0] || {};
-		if (st.error)
-			return E('em', {}, st.error);
+		var mn = data[0] || {}, active, title;
 
-		if (!card.wrap)
-			card.build(data[3] || {}, data[4] || {});
-		card.update(st, data[1] || [], data[2] || {}, data[5] || {});
+		if (mn.node) {
+			if (!mesh.wrap)
+				mesh.build(data[4] || {}, data[5] || {});
+			mesh.update(mn.mesh || {}, data[3] || {}, data[6] || {});
+			active = mesh;
+			title = _('Mesh (EasyMesh)');
+		}
+		else {
+			var st = data[1] || {};
+			if (st.error)
+				return E('em', {}, st.error);
+
+			if (!card.wrap)
+				card.build(data[4] || {}, data[5] || {});
+			card.update(st, data[2] || [], data[3] || {}, data[6] || {});
+			active = card;
+			title = _('Fibre (GPON)');
+		}
+
+		/* the section title follows the card, once the card is in the page */
+		Promise.resolve().then(function() { sectionTitle(active.wrap, title); });
+
 		/* the same node every poll, inserted only when not in the page yet */
-		return card.wrap.isConnected ? null : card.wrap;
+		return active.wrap.isConnected ? null : active.wrap;
 	}
 });

@@ -14,7 +14,8 @@ sample data (no real device secrets).
 Views: /cgi-bin/luci/admin/status/overview and the paths of the menu.d files;
 /cgi-bin/luci/admin/nijika/<status|quicksetup|omci|identity|mib|firmware|settings>
 Login page: /cgi-bin/luci/login (?error: failed login, ?notice: the notice of a
-build from a fork or a copy). LUCI_THEME=footstrap (default) or bootstrap picks
+build from a fork or a copy). MOCK_MESH=wifi or wired starts as a mesh node
+(EasyMesh agent) with that backhaul. LUCI_THEME=footstrap (default) or bootstrap picks
 the page chrome. Footstrap pages are its real templates, without the ucode: the
 statements are left out, a table below answers the conditions and values.
 package/*/htdocs is served over the built www, so theme and view edits show up
@@ -265,10 +266,25 @@ def nijika_call(method, args):
         elif mib.get('_role') == 'agent' and mib.get('DHCP_MODE') == '3':
             mib['DHCP_MODE'] = '2'
         UCI['rtk']['mib']['_role'] = args.get('role')
+        UCI['nijika']['vendor']['easymesh'] = args.get('role')
         UCI['rtk']['mib']['_backhaul'] = '0' if args.get('role') == 'agent' and args.get('backhaul') == '3' else args.get('backhaul', '0')
         return {'ok': True, 'applied': ['wlan', 'lan'] if args.get('role') == 'agent' else ['wlan'], 'reboot_required': False}
     if method == 'easymesh_pair':
         return {'ok': True}
+    if method == 'mesh_status':
+        # as rpcd: role, LAN of the bridge, the connected backhaul station
+        mib = UCI['rtk']['mib']
+        role = mib.get('_role', 'controller')
+        agent = role == 'agent'
+        st = {'role': role, 'name': mib.get('MAP_DEVICE_NAME', ''), 'backhaul': mib.get('_backhaul', '0'),
+              'running': ['map_agent', 'map_checker'] if agent else ['map_controller', 'map_checker'],
+              'lan': {'ifname': 'br0', 'ip4': '192.168.0.23' if agent else '192.168.0.1', 'prefix4': '24',
+                      'gw4': '192.168.0.1' if agent else '', 'dhcp': mib.get('DHCP_MODE') == '3'},
+              'clients': 3}
+        if agent and os.environ.get('MOCK_MESH', 'wifi') != 'wired':
+            st['link'] = {'ifname': 'wlan0-vxd', 'bssid': '40:86:cb:76:7e:47', 'ssid': 'EasyMeshBH-mock', 'freq': '5180',
+                          'signal': '-58', 'rx_rate': '1200.9', 'tx_rate': '1080.6'}
+        return st
     if method in ('mib_set',):
         return {'ok': len(args.get('values', [])), 'failed': [], 'applied': ['wlan'], 'reboot_required': False}
     return {'ok': True, 'message': 'mock: %s %s' % (method, json.dumps(args))}
@@ -403,6 +419,9 @@ def rtk_uci():
 
 
 UCI['rtk'] = rtk_uci()
+if os.environ.get('MOCK_MESH') in ('wifi', 'wired'):
+    UCI['rtk']['mib'].update({'_role': 'agent', 'DHCP_MODE': '3'})
+    UCI['nijika']['vendor']['easymesh'] = 'agent'
 
 
 def ubus(obj, method, args):
@@ -420,6 +439,9 @@ def ubus(obj, method, args):
     if obj == 'session' and method == 'access':
         return [0, {'access': True}]
     if obj == 'uci' and method == 'get':
+        if args.get('section') and args.get('option'):
+            v = UCI.get(args.get('config'), {}).get(args.get('section'), {}).get(args.get('option'))
+            return [0, {'value': v}] if v is not None else [4]
         return [0, {'values': UCI.get(args.get('config'), {})}]
     if obj == 'uci' and method == 'changes':
         return [0, {'changes': {}}]

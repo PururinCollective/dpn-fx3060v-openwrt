@@ -4,8 +4,22 @@
     {
       "name": "luci-mock",
       "runtimeExecutable": "python3",
-      "runtimeArgs": ["tools/luci-mock/server.py"],
+      "runtimeArgs": [
+        "tools/luci-mock/server.py"
+      ],
       "port": 8080
+    },
+    {
+      "name": "luci-mock-mesh",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "tools/luci-mock/server.py"
+      ],
+      "env": {
+        "MOCK_MESH": "wifi",
+        "PORT": "8081"
+      },
+      "port": 8081
     }
   ]
 }

@@ -1038,8 +1038,8 @@ assert {'admin/nijikawrt/settings', 'admin/nijikawrt/firmware', 'admin/nijikawrt
 			[ -x '$st/rtk/lib/nijika/cwmpClient' ] && [ -x '$st/rtk/lib/nijika/snmpd' ] &&
 			grep -q 'stock-services boot' '$st/usr/libexec/rtk/vendor-boot' &&
 			grep -q \"option tr069 '0'\" '$st/etc/config/nijika'"
-		check "Overview: System, notice (forks), Fibre (GPON), WAN, memory, storage (no empty OpenWrt cards)" sh -c "
-			[ \"\$(ls '$st/www/luci-static/resources/view/status/include' | tr '\n' ' ')\" = '10_system.js 11_nijika_notice.js 15_nijika.js 17_nijika_wan.js 20_memory.js 25_storage.js ' ]"
+		check "Overview: System, notice (forks), OLT rows, Fibre (GPON) or Mesh, WAN, memory, storage (no empty OpenWrt cards)" sh -c "
+			[ \"\$(ls '$st/www/luci-static/resources/view/status/include' | tr '\n' ' ')\" = '10_system.js 11_nijika_notice.js 12_nijika_system.js 15_nijika.js 17_nijika_wan.js 20_memory.js 25_storage.js ' ]"
 		check "EasyMesh role pinned before the stock WiFi starts" sh -c "
 			grep -q 'easymesh-pin boot' '$st/usr/libexec/rtk/vendor-boot' && [ -x '$st/usr/libexec/rtk/easymesh-pin' ] &&
 			grep -q \"option easymesh 'controller'\" '$st/etc/config/nijika'"

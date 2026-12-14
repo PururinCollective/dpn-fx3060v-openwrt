@@ -216,7 +216,9 @@ return baseclass.extend({
 	STATE_TEXT: STATE_TEXT,
 
 	callStatus: rpc.declare({ object: 'nijika', method: 'status' }),
-	callOlt: rpc.declare({ object: 'nijika', method: 'olt' }),
+	/* own request: four omcicli queries can take longer than the other calls
+	 * of a poll together */
+	callOlt: rpc.declare({ object: 'nijika', method: 'olt', nobatch: true }),
 	callMe: rpc.declare({ object: 'nijika', method: 'me', params: [ 'class' ] }),
 	callProvision: rpc.declare({ object: 'nijika', method: 'provision' }),
 	callDiag: rpc.declare({ object: 'nijika', method: 'diag', params: [ 'cmd' ] }),
@@ -239,6 +241,8 @@ return baseclass.extend({
 	callQosSet: rpc.declare({ object: 'nijika', method: 'qos_set', params: [ 'mib', 'queues', 'dqueues', 'rules', 'tc' ] }),
 	callWanStatus: rpc.declare({ object: 'nijika', method: 'wan_status', expect: { wans: [] } }),
 	callCpuStatus: rpc.declare({ object: 'nijika', method: 'cpu_status' }),
+	callMeshStatus: rpc.declare({ object: 'nijika', method: 'mesh_status' }),
+	callUciGet: rpc.declare({ object: 'uci', method: 'get', params: [ 'config', 'section', 'option' ], expect: { value: '' } }),
 	callNetDevices: rpc.declare({ object: 'luci-rpc', method: 'getNetworkDevices', expect: { '': {} } }),
 	callDdnsStatus: rpc.declare({ object: 'nijika', method: 'ddns_status' }),
 	callDdnsUpdate: rpc.declare({ object: 'nijika', method: 'ddns_update' }),
@@ -281,6 +285,32 @@ return baseclass.extend({
 			this._wan = L.resolveDefault(this.callWanStatus(), []);
 		}
 		return this._wan;
+	},
+
+	/*
+	 * The Overview cards of one poll on a mesh node (EasyMesh agent):
+	 * { node, mesh }. A mesh node has no fibre and no WAN: the cards do not
+	 * call the PON and OMCI methods there. mesh_status is read only when
+	 * nijika.vendor.easymesh is agent or auto; the auto role is a mesh node
+	 * while its LAN is a DHCP client (DHCP_MODE 3).
+	 */
+	meshNode: function() {
+		var now = Date.now(), self = this;
+		if (!this._meshAt || now - this._meshAt > 2500) {
+			this._meshAt = now;
+			this._mesh = L.resolveDefault(this.callUciGet('nijika', 'vendor', 'easymesh'), '').then(function(pin) {
+				if (pin != 'agent' && pin != 'auto')
+					return { node: false, mesh: null };
+				return L.resolveDefault(self.callMeshStatus(), {}).then(function(m) {
+					m = m || {};
+					return {
+						node: m.role ? (m.role == 'agent' || (m.role == 'auto' && !!(m.lan || {}).dhcp)) : pin == 'agent',
+						mesh: m
+					};
+				});
+			});
+		}
+		return this._mesh;
 	},
 
 	/* Linux interface counters for the Overview cards of one poll */

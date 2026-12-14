@@ -557,6 +557,66 @@ m_easymesh_pair() {
 	json_dump
 }
 
+# Status > Overview on a mesh node: {"role", "name", "backhaul" (configured,
+# see easymesh_backhaul), "running", "lan": {"ifname", "ip4", "prefix4",
+# "gw4", "dhcp"}, "link": {"ifname", "bssid", "ssid", "freq", "signal",
+# "rx_rate", "tx_rate"} (the backhaul station that is connected; none on a
+# wired backhaul), "clients" (WiFi stations on the AP interfaces)}.
+# Reads only flash, ip and iw: no PON or OMCI call.
+m_mesh_status() {
+	need_vendor
+	local d line ip4 gw4 ifs ifn type link n=0
+	json_init
+	json_add_string role "$(easymesh_role)"
+	json_add_string name "$(mib_get MAP_DEVICE_NAME)"
+	json_add_string backhaul "$(easymesh_backhaul)"
+	json_add_array running
+	for d in map_controller map_agent map_checker; do
+		pidof "$d" >/dev/null && json_add_string "" "$d"
+	done
+	json_close_array
+
+	line=$(ip -4 -o addr show dev br0 2>/dev/null | head -n 1)
+	ip4=$(echo "$line" | awk '{ for (i = 1; i < NF; i++) if ($i == "inet") { print $(i + 1); exit } }')
+	gw4=$(ip -4 route show default 2>/dev/null | awk '$2 == "via" && / dev br0( |$)/ { print $3; exit }')
+	json_add_object lan
+	json_add_string ifname br0
+	json_add_string ip4 "${ip4%/*}"
+	json_add_string prefix4 "$( [ "${ip4#*/}" != "$ip4" ] && echo "${ip4#*/}")"
+	json_add_string gw4 "$gw4"
+	json_add_boolean dhcp "$( [ "$(mib_get DHCP_MODE)" = 3 ] && echo 1 || echo 0)"
+	json_close_object
+
+	# "ifname type" of every WiFi interface
+	ifs=$(rtk /bin/iw dev 2>/dev/null | awk '$1 == "Interface" { i = $2 } $1 == "type" && i != "" { print i, $2; i = "" }')
+	while read -r ifn type; do
+		[ -n "$ifn" ] || continue
+		case "$type" in
+			AP)
+				n=$((n + $(rtk /bin/iw dev "$ifn" station dump 2>/dev/null | grep -c '^Station')))
+				;;
+			managed)
+				[ -z "$link" ] || continue
+				link=$(rtk /bin/iw dev "$ifn" link 2>/dev/null)
+				case "$link" in "Connected to "*) ;; *) link=; continue ;; esac
+				json_add_object link
+				json_add_string ifname "$ifn"
+				json_add_string bssid "$(echo "$link" | awk '/^Connected to/ { print $3; exit }')"
+				json_add_string ssid "$(echo "$link" | sed -n 's/^[[:space:]]*SSID: //p' | head -n 1)"
+				json_add_string freq "$(echo "$link" | awk '$1 == "freq:" { print $2; exit }')"
+				json_add_string signal "$(echo "$link" | awk '$1 == "signal:" { print $2; exit }')"
+				json_add_string rx_rate "$(echo "$link" | awk '$1 == "rx" && $2 == "bitrate:" { print $3; exit }')"
+				json_add_string tx_rate "$(echo "$link" | awk '$1 == "tx" && $2 == "bitrate:" { print $3; exit }')"
+				json_close_object
+				;;
+		esac
+	done <<EOF
+$ifs
+EOF
+	json_add_int clients "$n"
+	json_dump
+}
+
 # --- Port forwarding (stock Firewall > Port Forwarding, formPortFw) ---------
 
 # chain size of a stock table, from the "MIB Chain Information" of flash all
@@ -1292,6 +1352,7 @@ case "$1" in
 	"easymesh_get": {},
 	"easymesh_set": { "role": "str", "backhaul": "str", "name": "str" },
 	"easymesh_pair": {},
+	"mesh_status": {},
 	"portfw_get": {},
 	"portfw_set": { "enable": false, "rules": [] },
 	"macbase_get": {},
@@ -1339,6 +1400,7 @@ EOF
 			easymesh_get) m_easymesh_get ;;
 			easymesh_set) m_easymesh_set "$input" ;;
 			easymesh_pair) m_easymesh_pair ;;
+			mesh_status) m_mesh_status ;;
 			portfw_get) m_portfw_get ;;
 			portfw_set) m_portfw_set "$input" ;;
 			macbase_get) m_macbase_get ;;
