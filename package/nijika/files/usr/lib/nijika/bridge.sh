@@ -41,8 +41,10 @@ bridge_on() {
 
 # br_set KEY VALUE: write when the value differs. A WAN record is taken
 # down with its old settings before its first write (apply_before), as the
-# stock WAN form does. BR_SAVE=1: the old value goes to nijika.bridge.router.
-# A key the stock configuration does not have (no second radio) is skipped.
+# stock WAN form does. BR_SAVE=1: the old value goes to
+# nijika.<BR_SEC>.router (BR_SEC: bridge, or halfbridge for PPPoE
+# Half-Bridge, /usr/lib/nijika/halfbridge.sh). A key the stock
+# configuration does not have (no second radio) is skipped.
 br_set() {
 	local cur n
 	cur=$(mib_get "$1")
@@ -57,7 +59,7 @@ br_set() {
 			esac ;;
 	esac
 	mib_set "$1" "$2" || { BR_ERR="flash set $1 failed"; return 1; }
-	[ "$BR_SAVE" = 1 ] && uci add_list nijika.bridge.router="$1=$cur"
+	[ "$BR_SAVE" = 1 ] && uci add_list "nijika.${BR_SEC:-bridge}.router=$1=$cur"
 	BR_KEYS="$BR_KEYS $1"
 	return 0
 }
@@ -70,12 +72,17 @@ br_done() {
 # a write of bridge_enable failed: write the saved values back, so that
 # nothing is left half in Bridge Mode
 br_rollback() {
-	local kv err="$BR_ERR"
+	local kv err="$BR_ERR" sec="${BR_SEC:-bridge}"
 	BR_SAVE=0
-	for kv in $(uci -q get nijika.bridge.router); do
+	for kv in $(uci -q get "nijika.$sec.router"); do
 		case "$kv" in *=*) br_set "${kv%%=*}" "${kv#*=}" ;; esac
 	done
-	uci -q delete nijika.bridge
+	if [ "$sec" = bridge ]; then
+		uci -q delete nijika.bridge
+	else
+		uci -q delete "nijika.$sec.router"
+		uci set "nijika.$sec.enabled=0"
+	fi
 	br_done
 	BR_ERR="$err"
 	return 1
@@ -83,8 +90,12 @@ br_rollback() {
 
 bridge_enable() {
 	local w="ATM_VC_TBL.$BRIDGE_WAN" i g
-	BR_ERR="" BR_KEYS="" BR_WAN="" BR_AREAS=""
+	BR_ERR="" BR_KEYS="" BR_WAN="" BR_AREAS="" BR_SEC=bridge
 	bridge_on && return 0
+	if [ "$(uci -q get nijika.halfbridge.enabled)" = 1 ]; then
+		BR_ERR="PPPoE Half-Bridge is set: set the Router role first"
+		return 1
+	fi
 	if [ "$(mib_get MAP_CONTROLLER)" = 2 ]; then
 		BR_ERR="the EasyMesh agent role (Mesh Node) is set: set the Router role first"
 		return 1
@@ -125,7 +136,7 @@ bridge_enable() {
 
 bridge_disable() {
 	local kv
-	BR_ERR="" BR_KEYS="" BR_WAN="" BR_AREAS="" BR_SAVE=0
+	BR_ERR="" BR_KEYS="" BR_WAN="" BR_AREAS="" BR_SAVE=0 BR_SEC=bridge
 	bridge_on || return 0
 	for kv in $(uci -q get nijika.bridge.router); do
 		case "$kv" in *=*) ;; *) continue ;; esac

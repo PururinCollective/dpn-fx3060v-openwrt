@@ -12,6 +12,7 @@
 . /usr/lib/nijika/apply.sh
 . /usr/lib/nijika/qos.sh
 . /usr/lib/nijika/bridge.sh
+. /usr/lib/nijika/halfbridge.sh
 
 FW_PATH=/tmp/nijika-fw.bin
 FW_LOG=/tmp/nijika-fw.log
@@ -523,6 +524,7 @@ m_easymesh_set() {
 	case "$backhaul" in 0|1|3) ;; *) err "backhaul: 0 (5 GHz), 1 (2.4 GHz) or 3 (auto)" ;; esac
 	prev=$(easymesh_role)
 	[ "$role" = agent ] && bridge_on && err "Bridge Mode is set: set the Router role first"
+	[ "$role" = agent ] && hb_on && err "PPPoE Half-Bridge is set: set the Router role first"
 	uci -q set nijika.vendor.easymesh="$role" && uci -q commit nijika
 	[ -n "$name" ] && mib_set MAP_DEVICE_NAME "$name"
 	# formMultiAP needEnable11kv: EasyMesh steers clients with 802.11k/v
@@ -576,6 +578,67 @@ m_bridge_set() {
 	json_init
 	json_add_boolean ok 1
 	json_add_apply $BR_AREAS
+	json_dump
+}
+
+# PPPoE Half-Bridge (Quick Setup > Device Role, Network > PPPoE Half-Bridge,
+# /usr/lib/nijika/halfbridge.sh): the status of
+# /usr/libexec/nijika/halfbridge (state, addresses, pool, leases) and the
+# settings
+m_halfbridge_get() {
+	/usr/libexec/nijika/halfbridge status --json 2>/dev/null || err "no PPPoE Half-Bridge status"
+}
+
+# {"enabled": true|false (optional: the Device Role), "subnet": "A.B.C.D/N"
+# or "" (optional), "lease_time": 300|600|1800|3600 (optional)}. A role
+# change is written at once, the running stack follows in the background
+# (WAN, WiFi, LAN IPv6), then the services; a settings change restarts the
+# PPPoE Half-Bridge service.
+m_halfbridge_set() {
+	need_vendor
+	local en sub lt _t rc=0 changed=0 role=0
+	json_load "$1"
+	json_get_var en enabled
+	json_get_var sub subnet
+	json_get_var lt lease_time
+	uci set nijika.halfbridge=halfbridge
+	if [ -n "$sub" ]; then
+		hb_subnet_check "$sub" || err "$HB_SUBNET_ERR"
+		[ "$(uci -q get nijika.halfbridge.subnet)" = "$sub" ] || { uci set nijika.halfbridge.subnet="$sub"; changed=1; }
+	elif json_get_type _t subnet && [ -n "$(uci -q get nijika.halfbridge.subnet)" ]; then
+		uci -q delete nijika.halfbridge.subnet
+		changed=1
+	fi
+	if [ -n "$lt" ]; then
+		case " $HB_LEASE_TIMES " in *" $lt "*) ;; *) err "lease_time: 300, 600, 1800 or 3600" ;; esac
+		[ "$(hb_lease_time)" = "$lt" ] || { uci set nijika.halfbridge.lease_time="$lt"; changed=1; }
+	fi
+	uci commit nijika
+	case "$en" in
+		1|true) hb_on || { halfbridge_enable || rc=1; role=1; } ;;
+		0|false) hb_on && { halfbridge_disable || rc=1; role=1; } ;;
+	esac
+	if [ $role = 1 ]; then
+		# also after an error: a WAN record taken down before the failed
+		# write comes up again with the values in the configuration
+		mib_commit
+		( sleep 1; apply_run $BR_AREAS; halfbridge_services ) </dev/null >/dev/null 2>&1 &
+		[ $rc = 0 ] || err "${BR_ERR:-failed}"
+	elif [ $changed = 1 ] && hb_on; then
+		( sleep 1; /etc/init.d/nijika-halfbridge restart ) </dev/null >/dev/null 2>&1 &
+	fi
+	json_init
+	json_add_boolean ok 1
+	[ $role = 1 ] && json_add_apply $BR_AREAS
+	json_dump
+}
+
+# Clear Static Leases: the static leases and leases of LAN1 go, LAN1 goes
+# down and up so the routers ask again
+m_halfbridge_clear() {
+	/usr/libexec/nijika/halfbridge clear >/dev/null 2>&1 || err "the PPPoE Half-Bridge service did not answer"
+	json_init
+	json_add_boolean ok 1
 	json_dump
 }
 
@@ -1052,7 +1115,9 @@ wan_records() {
 
 m_wan_status() {
 	need_vendor
-	local rec ifi cm st vl vid app at dgw ipp ppp vc ifn ip4 gw4 ip6 state line
+	local rec ifi cm st vl vid app at dgw ipp ppp vc ifn ip4 gw4 ip6 state line hbip
+	# PPPoE Half-Bridge: the PPPoE address is on LAN1, 192.0.2.1 on ppp<n>
+	hbip=$(sed -n 's/^WANIP=//p' "$HB_DIR/state" 2>/dev/null)
 	json_init
 	json_add_array wans
 	wan_records > "$NIJIKA_RUNDIR/wanrec.$$"
@@ -1072,6 +1137,7 @@ m_wan_status() {
 			ip4=$(echo "$line" | awk '{ for (i = 1; i < NF; i++) if ($i == "inet") { print $(i + 1); exit } }')
 			gw4=$(echo "$line" | awk '{ for (i = 1; i < NF; i++) if ($i == "peer") { print $(i + 1); exit } }')
 			gw4=${gw4%/*}
+			[ "${ip4%/*}" = "$HB_ADDR" ] && [ -n "$hbip" ] && ip4="$hbip/32"
 			[ -n "$gw4" ] || gw4=$(cat "$RTK/tmp/MERgw.$ifn" /tmp/MERgw."$ifn" 2>/dev/null | head -n 1)
 			[ -n "$gw4" ] || gw4=$(ip -4 route show table all dev "$ifn" 2>/dev/null | awk '$1 == "default" && $2 == "via" { print $3; exit }')
 			ip6=$(ip -6 -o addr show dev "$ifn" scope global 2>/dev/null | awk '{ print $4; exit }')
@@ -1395,6 +1461,9 @@ case "$1" in
 	"mesh_status": {},
 	"bridge_get": {},
 	"bridge_set": { "enabled": false },
+	"halfbridge_get": {},
+	"halfbridge_set": { "enabled": false, "subnet": "str", "lease_time": 0 },
+	"halfbridge_clear": {},
 	"portfw_get": {},
 	"portfw_set": { "enable": false, "rules": [] },
 	"macbase_get": {},
@@ -1444,6 +1513,9 @@ EOF
 			easymesh_pair) m_easymesh_pair ;;
 			bridge_get) m_bridge_get ;;
 			bridge_set) m_bridge_set "$input" ;;
+			halfbridge_get) m_halfbridge_get ;;
+			halfbridge_set) m_halfbridge_set "$input" ;;
+			halfbridge_clear) m_halfbridge_clear ;;
 			mesh_status) m_mesh_status ;;
 			portfw_get) m_portfw_get ;;
 			portfw_set) m_portfw_set "$input" ;;

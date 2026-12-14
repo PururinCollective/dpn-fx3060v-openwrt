@@ -245,6 +245,9 @@ return baseclass.extend({
 	callUciGet: rpc.declare({ object: 'uci', method: 'get', params: [ 'config', 'section', 'option' ], expect: { value: '' } }),
 	callBridgeGet: rpc.declare({ object: 'nijika', method: 'bridge_get' }),
 	callBridgeSet: rpc.declare({ object: 'nijika', method: 'bridge_set', params: [ 'enabled' ] }),
+	callHalfbridgeGet: rpc.declare({ object: 'nijika', method: 'halfbridge_get' }),
+	callHalfbridgeSet: rpc.declare({ object: 'nijika', method: 'halfbridge_set', params: [ 'enabled', 'subnet', 'lease_time' ] }),
+	callHalfbridgeClear: rpc.declare({ object: 'nijika', method: 'halfbridge_clear' }),
 	callNetDevices: rpc.declare({ object: 'luci-rpc', method: 'getNetworkDevices', expect: { '': {} } }),
 	callDdnsStatus: rpc.declare({ object: 'nijika', method: 'ddns_status' }),
 	callDdnsUpdate: rpc.declare({ object: 'nijika', method: 'ddns_update' }),
@@ -326,6 +329,17 @@ return baseclass.extend({
 			});
 		}
 		return this._br;
+	},
+
+	/* PPPoE Half-Bridge (Quick Setup > Device Role): the PPPoE address of
+	 * PON_0 goes to the router on LAN1, no IPv4 Internet connection for this
+	 * device. The note of a page that needs that connection. */
+	halfBridgeNotice: function(what) {
+		return E('div', { 'class': 'alert-message warning' }, [
+			E('strong', {}, _('Not available in PPPoE Half-Bridge.')), ' ',
+			what || _('In PPPoE Half-Bridge the PPPoE address is used by the router on LAN1: this device has no IPv4 Internet connection of its own.'),
+			' ', E('a', { 'href': L.url('admin/network/halfbridge') }, _('Network > PPPoE Half-Bridge'))
+		]);
 	},
 
 	/* the note of a page that needs the Internet connection of this device */

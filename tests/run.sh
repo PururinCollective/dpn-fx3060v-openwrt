@@ -6,7 +6,7 @@
 #   tests/run.sh                 every group
 #   tests/run.sh parsers fwu     some groups
 #
-# Groups: syntax json lint origin banks parsers wrapper ucimirror spi lanmgmt apply qos dhcpstatic easymesh bridge wifi ddns wireguard announce cpufreq kmod helpers stockshell bootenv fwu banner theme
+# Groups: syntax json lint origin banks parsers wrapper ucimirror spi lanmgmt apply qos dhcpstatic easymesh bridge halfbridge wifi ddns wireguard announce cpufreq kmod helpers stockshell bootenv fwu banner theme
 # Needs busybox (the router's shell and awk) and python3 (JSON checks).
 # `fwu` needs a factory image in bin/ (./build.sh). Fixtures in
 # tests/fixtures/ are real A1 captures (tools/probe.sh, tools/omci-capture.sh)
@@ -991,6 +991,252 @@ EOF
 		grep -q 'br bridge enabled' '$TOP/package/rtk-vendor/files/usr/libexec/rtk/doh-apply' &&
 		grep -q 'br bridge enabled' '$TOP/package/rtk-vendor/files/etc/init.d/nijika-ddns' &&
 		grep -q 'br bridge enabled' '$TOP/package/rtk-vendor/files/etc/init.d/nijika-wireguard'"
+}
+
+# ------------------------------------- PPPoE Half-Bridge (Device Role)
+
+# /usr/lib/nijika/halfbridge.sh (subnet check, address pool, the role in
+# the stock configuration), the ppp<n> address parser and the ifdown hook
+# of /usr/libexec/nijika/halfbridge, and nbdhcpd (DHCP server of LAN1) in a
+# network namespace when user namespaces are allowed.
+t_halfbridge() {
+	echo "halfbridge (PPPoE Half-Bridge: PPPoE address to LAN1, routed subnet, DHCP)"
+	local D="$W/halfbridge" src="$TOP/package/nijika/src" st="$TOP/build/stage"
+	local HBX="$TOP/package/nijika/files/usr/libexec/nijika/halfbridge"
+	mkdir -p "$D"
+	# the stubs of t_bridge: the stock configuration in a KEY=VALUE file,
+	# uci in a file, rtk records the rtk-apply calls
+	cat > "$D/env.sh" <<'EOF'
+mib_get() { sed -n "s/^$1=//p" "$D/mib" | head -n 1; }
+mib_set() {
+	[ "$1" = "$(cat "$D/fail" 2>/dev/null)" ] && return 1
+	grep -v "^$1=" "$D/mib" > "$D/mib.new"; echo "$1=$2" >> "$D/mib.new"; mv "$D/mib.new" "$D/mib"
+	echo "WRITE $1" >> "$D/calls"
+}
+rtk() { echo "$*" >> "$D/calls"; }
+logger() { :; }
+uci() {
+	[ "$1" = -q ] && shift
+	local k v
+	case "$1" in
+		get)
+			k=$2
+			v=$(sed -n "s/^$k+=//p" "$D/uci" | tr '\n' ' ')
+			[ -n "$v" ] && { echo "${v% }"; return 0; }
+			v=$(sed -n "s/^$k=//p" "$D/uci")
+			[ "$k" = nijika.vendor.live_apply ] && return 1
+			[ -n "$v" ] || return 1
+			echo "$v" ;;
+		set) k=${2%%=*}; grep -v "^$k=" "$D/uci" > "$D/uci.new"; echo "$2" >> "$D/uci.new"; mv "$D/uci.new" "$D/uci" ;;
+		add_list) echo "${2%%=*}+=${2#*=}" >> "$D/uci" ;;
+		delete) grep -v "^$2[=.]" "$D/uci" | grep -v "^$2+=" > "$D/uci.new"; mv "$D/uci.new" "$D/uci" ;;
+		commit) ;;
+	esac
+}
+EOF
+	sed -i "1i D='$D'" "$D/env.sh"
+	# hb CODE: shell code with the libraries, its output
+	cat > "$D/hb" <<EOF
+#!/bin/sh
+exec '$BB' sh -c ". '$D/env.sh'; . '$LIB/apply.sh'; . '$LIB/bridge.sh'; . '$LIB/halfbridge.sh'; \$1"
+EOF
+	chmod +x "$D/hb"
+	local hb="$D/hb"
+
+	printf '%s\n' LAN_IP_ADDR=192.168.0.1 LAN_SUBNET=255.255.255.0 > "$D/mib"; : > "$D/uci"
+	check "subnet: aligned /30, /29 and /24 used" sh -c "
+		[ \"\$('$hb' 'for s in 123.0.0.4/30 123.0.0.0/29 203.0.113.0/24; do hb_subnet_check \$s && echo ok; done' | grep -c ok)\" = 3 ]"
+	check "subnet: 123.0.0.4/29 not aligned, with the network address" sh -c "
+		'$hb' 'hb_subnet_check 123.0.0.4/29; echo \$?: \$HB_SUBNET_ERR' | grep -qx '1: Subnet 123.0.0.4/29 is not aligned: the network address of /29 is 123.0.0.0'"
+	check "subnet: /31, /32, /23, no prefix, 3 or 5 octets, 256, leading zero refused" sh -c "
+		[ \"\$('$hb' 'for s in 1.2.3.4/31 1.2.3.4/32 1.2.2.0/23 1.2.3.4 1.2.3/24 1.2.3.4.5/30 256.1.1.0/24 01.2.3.0/24; do hb_subnet_check \$s || echo no; done' | grep -c no)\" = 8 ]"
+	check "subnet: the LAN of this device refused, private ranges only a warning" sh -c "
+		'$hb' 'hb_subnet_check 192.168.0.0/24; echo \$?' | grep -qx 1 &&
+		'$hb' 'hb_subnet_check 192.168.0.248/29; echo \$?' | grep -qx 1 &&
+		[ \"\$('$hb' 'hb_subnet_check 100.64.0.8/29; echo \$?: \$HB_SUBNET_WARN')\" = '0: Subnet 100.64.0.8/29 is a private or shared address range' ]"
+	echo nijika.halfbridge.subnet=123.0.0.4/29 > "$D/uci"
+	check "subnet: a set but invalid subnet falls back to the PPPoE address only" sh -c "
+		[ \"\$('$hb' 'hb_subnet_get; echo \"[\$HB_SUBNET]\"')\" = '[]' ]"
+	echo nijika.halfbridge.subnet=123.0.0.0/29 > "$D/uci"
+	check "subnet: a valid set subnet is used" sh -c "
+		[ \"\$('$hb' 'hb_subnet_get; echo \"[\$HB_SUBNET]\"')\" = '[123.0.0.0/29]' ]"
+	: > "$D/uci"
+	check "pool: the PPPoE address, then every address of the subnet, none twice" sh -c "
+		[ \"\$('$hb' 'hb_pool 60.50.1.2 123.0.0.4/30' | tr '\n' ' ')\" = '60.50.1.2 123.0.0.4 123.0.0.5 123.0.0.6 123.0.0.7 ' ] &&
+		[ \"\$('$hb' 'hb_pool 123.0.0.5 123.0.0.4/30' | tr '\n' ' ')\" = '123.0.0.5 123.0.0.4 123.0.0.6 123.0.0.7 ' ] &&
+		[ \"\$('$hb' 'hb_pool 60.50.1.2' | tr '\n' ' ')\" = '60.50.1.2 ' ] &&
+		[ \"\$('$hb' 'hb_pool 60.50.1.2 123.0.0.0/24' | wc -l)\" = 257 ]"
+	echo nijika.halfbridge.lease_time=1800 > "$D/uci"
+	check "lease time: 1800 kept" sh -c "[ \"\$('$hb' hb_lease_time)\" = 1800 ]"
+	echo nijika.halfbridge.lease_time=42 > "$D/uci"
+	check "lease time: not 300, 600, 1800 or 3600 gives 300" sh -c "[ \"\$('$hb' hb_lease_time)\" = 300 ]"
+
+	printf '%s\n' "ATM_VC_TBL.0.ChannelMode=2" "ATM_VC_TBL.0.NAPT=1" "ATM_VC_TBL.0.itfGroup=16375" \
+		"ATM_VC_TBL.1.ChannelMode=0" "ATM_VC_TBL.1.itfGroup=9" "ATM_VC_TBL.2.ChannelMode=1" "ATM_VC_TBL.2.itfGroup=0" \
+		"WLAN_MBSSIB_TBL.0.wlanDisabled=0" "V6_RADVD_ENABLE=1" "DHCPV6_MODE=2" "MAP_CONTROLLER=1" > "$D/router"
+	cp "$D/router" "$D/mib"; echo nijika.halfbridge.subnet=123.0.0.0/29 > "$D/uci"; : > "$D/calls"; rm -f "$D/fail"
+	check "on: areas both WAN records, LAN IPv6, WiFi; no WAN mode change" sh -c "
+		[ \"\$('$hb' 'halfbridge_enable; echo \"\$? \$BR_AREAS\"')\" = '0 wan:0 wan:1 ipv6lan wlan' ]"
+	check "on: PON_0 stays PPPoE without NAT, its port mapping kept" sh -c "
+		grep -qx ATM_VC_TBL.0.ChannelMode=2 '$D/mib' && grep -qx ATM_VC_TBL.0.NAPT=0 '$D/mib' &&
+		grep -qx ATM_VC_TBL.0.itfGroup=16375 '$D/mib'"
+	check "on: LAN1 removed from the IPTV connection, WiFi and LAN IPv6 servers off" sh -c "
+		grep -qx ATM_VC_TBL.1.itfGroup=8 '$D/mib' && grep -qx ATM_VC_TBL.2.itfGroup=0 '$D/mib' &&
+		grep -qx WLAN_MBSSIB_TBL.0.wlanDisabled=1 '$D/mib' && grep -qx V6_RADVD_ENABLE=0 '$D/mib' &&
+		grep -qx DHCPV6_MODE=0 '$D/mib' && ! grep -q WLAN1_ '$D/mib'"
+	check "on: enabled, old values in nijika.halfbridge.router, settings kept" sh -c "
+		grep -qx nijika.halfbridge.enabled=1 '$D/uci' && grep -qx nijika.halfbridge.router+=ATM_VC_TBL.0.NAPT=1 '$D/uci' &&
+		[ \"\$(grep -c 'halfbridge.router+=' '$D/uci')\" = 5 ] && grep -qx nijika.halfbridge.subnet=123.0.0.0/29 '$D/uci' &&
+		! grep -q nijika.bridge '$D/uci'"
+	check "Bridge Mode refused while PPPoE Half-Bridge is set" sh -c "
+		[ \"\$('$hb' 'bridge_enable; echo \"\$? \$BR_ERR\"')\" = '1 PPPoE Half-Bridge is set: set the Router role first' ]"
+	check "Router: the same areas, every value as before, settings kept" sh -c "
+		[ \"\$('$hb' 'halfbridge_disable; echo \"\$? \$BR_AREAS\"')\" = '0 wan:0 wan:1 ipv6lan wlan' ] &&
+		sort '$D/mib' > '$D/a' && sort '$D/router' > '$D/b' && cmp -s '$D/a' '$D/b' &&
+		grep -qx nijika.halfbridge.enabled=0 '$D/uci' && ! grep -q 'router+=' '$D/uci' &&
+		grep -qx nijika.halfbridge.subnet=123.0.0.0/29 '$D/uci'"
+	cp "$D/router" "$D/mib"; : > "$D/uci"; : > "$D/calls"
+	sed -i 's/^ATM_VC_TBL.0.ChannelMode=2/ATM_VC_TBL.0.ChannelMode=1/' "$D/mib"
+	check "PON_0 not PPPoE: refused, nothing written" sh -c "
+		[ \"\$('$hb' 'halfbridge_enable; echo \"\$? \$BR_ERR\"')\" = '1 PON_0 is not a PPPoE connection' ] &&
+		! grep -q WRITE '$D/calls' && [ ! -s '$D/uci' ]"
+	cp "$D/router" "$D/mib"; echo nijika.bridge.enabled=1 > "$D/uci"; : > "$D/calls"
+	check "Bridge Mode set: refused, nothing written" sh -c "
+		[ \"\$('$hb' 'halfbridge_enable; echo \"\$? \$BR_ERR\"')\" = '1 Bridge Mode is set: set the Router role first' ] &&
+		! grep -q WRITE '$D/calls'"
+	cp "$D/router" "$D/mib"; echo nijika.halfbridge.lease_time=600 > "$D/uci"; : > "$D/calls"; echo V6_RADVD_ENABLE > "$D/fail"
+	check "a failed write: the written keys back as before, role off, settings kept" sh -c "
+		[ \"\$('$hb' 'halfbridge_enable; echo \$?')\" = 1 ] &&
+		sort '$D/mib' > '$D/a' && sort '$D/router' > '$D/b' && cmp -s '$D/a' '$D/b' &&
+		grep -qx nijika.halfbridge.enabled=0 '$D/uci' && ! grep -q 'router+=' '$D/uci' &&
+		grep -qx nijika.halfbridge.lease_time=600 '$D/uci'"
+	rm -f "$D/fail"
+
+	# the runtime: ppp<n> addresses as `ip -o` prints them, the ifdown hook
+	mkdir -p "$D/sys/class/net/ppp0" "$D/rtk/var/ppp"
+	{
+		echo "HB_ADDR=192.0.2.1 RTK='$D/rtk' HOOK_TAG='# nijika-halfbridge' EVENT='$D/rtk/var/nijika/halfbridge.event'"
+		sed -n '/^hb_ip2int() {/,/^}/p' "$LIB/halfbridge.sh"
+		sed -n '/^ppp_read() {/,/^}/p;/^hook() {/,/^}/p;/^unhook() {/,/^}/p' "$HBX" |
+			sed "s#/sys/class/net/#$D/sys/class/net/#"
+		echo "ip() { cat '$D/ipaddr'; }"
+	} > "$D/rt.sh"
+	cat > "$D/rt" <<EOF
+#!/bin/sh
+exec '$BB' sh -c ". '$D/rt.sh'; PPP=ppp0; \$1"
+EOF
+	chmod +x "$D/rt"
+	printf '%s\n' '9: ppp0    inet 60.50.1.2 peer 10.0.0.1/32 scope global ppp0\       valid_lft forever preferred_lft forever' > "$D/ipaddr"
+	check "ppp: the PPPoE address and the ISP gateway read" sh -c "
+		[ \"\$('$D/rt' 'ppp_read; echo \"\$PUB \$PGW [\$DUM]\"')\" = '60.50.1.2 10.0.0.1 []' ]"
+	printf '%s\n' '9: ppp0    inet 192.0.2.1 peer 10.0.0.1/32 scope global ppp0\       valid_lft forever preferred_lft forever' \
+		'9: ppp0    inet 60.50.9.9 peer 10.0.0.2/32 scope global secondary ppp0\       valid_lft forever' > "$D/ipaddr"
+	check "ppp: 192.0.2.1 recognised, a new PPPoE address next to it" sh -c "
+		[ \"\$('$D/rt' 'ppp_read; echo \"\$PUB \$PGW \$DUM \$DGW\"')\" = '60.50.9.9 10.0.0.2 1 10.0.0.1' ]"
+	printf '#!/bin/sh\n\necho stock\n' > "$D/rtk/var/ppp/ifdown_ppp0"
+	check "hook: one line after the shebang of the stock ifdown script, once; removed again" sh -c "
+		'$D/rt' 'hook; hook' &&
+		[ \"\$(sed -n 2p '$D/rtk/var/ppp/ifdown_ppp0')\" = 'echo down > /var/nijika/halfbridge.event # nijika-halfbridge' ] &&
+		[ \"\$(grep -c nijika-halfbridge '$D/rtk/var/ppp/ifdown_ppp0')\" = 1 ] && grep -q '^echo stock' '$D/rtk/var/ppp/ifdown_ppp0' &&
+		'$D/rt' unhook && ! grep -q nijika-halfbridge '$D/rtk/var/ppp/ifdown_ppp0'"
+	rm -f "$D/rtk/var/ppp/ifdown_ppp0"
+	check "hook: an ifdown script of its own when the stock stack has none" sh -c "
+		'$D/rt' hook && head -n 1 '$D/rtk/var/ppp/ifdown_ppp0' | grep -qx '#!/bin/sh' &&
+		[ -x '$D/rtk/var/ppp/ifdown_ppp0' ]"
+
+	check "services: Secure DNS, DDNS and WireGuard do not run in PPPoE Half-Bridge" sh -c "
+		grep -q 'hb halfbridge enabled' '$TOP/package/rtk-vendor/files/etc/init.d/nijika-doh' &&
+		grep -q 'hb halfbridge enabled' '$TOP/package/rtk-vendor/files/usr/libexec/rtk/doh-apply' &&
+		grep -q 'hb halfbridge enabled' '$TOP/package/rtk-vendor/files/etc/init.d/nijika-ddns' &&
+		grep -q 'hb halfbridge enabled' '$TOP/package/rtk-vendor/files/etc/init.d/nijika-wireguard'"
+	check "service enabled at build, nbdhcpd built" sh -c "
+		grep -q '^for svc in .* nijika-halfbridge[ ;]' '$TOP/scripts/assemble.sh' &&
+		grep -q 'nbdhcpd.c' '$TOP/scripts/build-helpers.sh'"
+
+	# nbdhcpd
+	if command -v gcc >/dev/null; then
+		gcc -std=gnu11 -O2 -Wall -Wextra -Werror -o "$W/nbdhcpd" "$src/nbdhcpd.c" 2>"$W/gcc.err" &&
+			ok "nbdhcpd compiles (-Wall -Wextra -Werror)" || bad "nbdhcpd compiles" "$(cat "$W/gcc.err")"
+	else
+		skp "nbdhcpd" "no gcc"
+	fi
+	if [ -x "$W/nbdhcpd" ] && [ -n "$PY" ] && command -v ip >/dev/null && unshare -rn true 2>/dev/null; then
+		cat > "$D/dhcpc.py" <<'EOF'
+# a DHCP client on raw frames (DISCOVER, REQUEST): one line
+# "ACK|NAK <address> <mask> <router> <opt 121 hex> <lease> <mtu> <dns>" or TIMEOUT
+import random, socket, struct, sys
+ifc, mac, host = sys.argv[1], bytes.fromhex(sys.argv[2].replace(':', '')), sys.argv[3].encode()
+tx = socket.socket(socket.AF_PACKET, socket.SOCK_RAW); tx.bind((ifc, 0))
+rx = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+rx.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+rx.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, ifc.encode())
+rx.bind(('0.0.0.0', 68)); rx.settimeout(1.5)
+def csum(b):
+    s = sum(struct.unpack('!%dH' % (len(b) // 2), b)); s = (s >> 16) + (s & 0xffff); s += s >> 16
+    return ~s & 0xffff
+def send(t, xid, opts):
+    d = struct.pack('!BBBBIHHIIII', 1, 1, 6, 0, xid, 0, 0x8000, 0, 0, 0, 0) + mac + b'\0' * 202
+    d += struct.pack('!I', 0x63825363) + bytes([53, 1, t, 12, len(host)]) + host + opts + b'\xff'
+    d += b'\0' * max(0, 300 - len(d))
+    u = struct.pack('!HHHH', 68, 67, 8 + len(d), 0) + d
+    ip = struct.pack('!BBHHHBBH4s4s', 0x45, 0, 20 + len(u), 0, 0, 64, 17, 0, b'\0' * 4, b'\xff' * 4)
+    tx.send(b'\xff' * 6 + mac + b'\x08\x00' + ip[:10] + struct.pack('!H', csum(ip)) + ip[12:] + u)
+def recv(xid):
+    while True:
+        b = rx.recv(2000)
+        if struct.unpack('!I', b[4:8])[0] != xid: continue
+        o, opts = 240, {}
+        while o < len(b) and b[o] != 255:
+            if b[o] == 0: o += 1; continue
+            opts[b[o]] = b[o + 2:o + 2 + b[o + 1]]; o += 2 + b[o + 1]
+        return socket.inet_ntoa(b[16:20]), opts
+xid = random.randrange(1 << 30)
+try:
+    send(1, xid, b''); y, o = recv(xid)
+    send(3, xid, bytes([50, 4]) + socket.inet_aton(y) + bytes([54, 4]) + o[54]); y, o = recv(xid)
+    ip = lambda k: socket.inet_ntoa(o[k][:4]) if k in o else '-'
+    print({5: 'ACK', 6: 'NAK'}[o[53][0]], y, ip(1), ip(3), o[121].hex() if 121 in o else '-',
+          struct.unpack('!I', o[51])[0] if 51 in o else '-', struct.unpack('!H', o[26])[0] if 26 in o else '-', ip(6))
+except socket.timeout:
+    print('TIMEOUT')
+EOF
+		# one namespace: the client side accepts the server address as source
+		unshare -rn sh -c "
+			ip link add lan1 type veth peer name rtr && ip link set lo up && ip link set lan1 up && ip link set rtr up &&
+			ip addr add 192.0.2.1/32 dev lan1 &&
+			for k in rtr all; do echo 1 > /proc/sys/net/ipv4/conf/\$k/accept_local; echo 0 > /proc/sys/net/ipv4/conf/\$k/rp_filter; done
+			cd '$D'
+			'$W/nbdhcpd' -i lan1 -s 192.0.2.1 -a 60.50.1.2 -t 300 -d 1.1.1.1 -m 1492 -l '$D/l1' & P=\$!; sleep 0.3
+			'$PY' -I dhcpc.py rtr 02:00:00:00:00:0a ra > s1; '$PY' -I dhcpc.py rtr 02:00:00:00:00:0b rb >> s1
+			kill \$P; wait \$P
+			'$W/nbdhcpd' -i lan1 -s 192.0.2.1 -a 60.50.1.2 -a 123.0.0.4 -a 123.0.0.5 -t 600 -l '$D/l2' -p '$D/p2' -P & P=\$!; sleep 0.3
+			for m in 0a 0b 0a 0c 0d; do '$PY' -I dhcpc.py rtr 02:00:00:00:00:\$m r\$m >> s2; done
+			kill \$P; wait \$P
+			'$W/nbdhcpd' -i lan1 -s 192.0.2.1 -a 60.50.1.2 -a 123.0.0.4 -a 123.0.0.5 -t 600 -l '$D/l2' -p '$D/p2' -P & P=\$!; sleep 0.3
+			'$PY' -I dhcpc.py rtr 02:00:00:00:00:0c rc > s3; '$PY' -I dhcpc.py rtr 02:00:00:00:00:0d rd >> s3
+			kill \$P; wait \$P" >/dev/null 2>&1
+		check "DHCP: the PPPoE address as /32, gateway 192.0.2.1, option 121, MTU, DNS" sh -c "
+			[ \"\$(sed -n 1p '$D/s1')\" = 'ACK 60.50.1.2 255.255.255.255 192.0.2.1 20c00002010000000000c0000201 300 1492 1.1.1.1' ]"
+		check "DHCP: one address, a second router waits for the lease of the first" sh -c "
+			[ \"\$(sed -n 2p '$D/s1')\" = TIMEOUT ]"
+		check "DHCP subnet: each router its own address, the same again, none when all are taken" sh -c "
+			[ \"\$(cut -d' ' -f1,2 '$D/s2' | tr '\n' ',')\" = 'ACK 60.50.1.2,ACK 123.0.0.4,ACK 60.50.1.2,ACK 123.0.0.5,TIMEOUT,' ]"
+		check "DHCP subnet: static leases in the pin file, leases with host names" sh -c "
+			[ \"\$(tr '\n' ',' < '$D/p2')\" = '02:00:00:00:00:0a 60.50.1.2,02:00:00:00:00:0b 123.0.0.4,02:00:00:00:00:0c 123.0.0.5,' ] &&
+			grep -q ' 02:00:00:00:00:0b 123.0.0.4 1 r0b\$' '$D/l2'"
+		check "DHCP subnet: a restart keeps the static leases" sh -c "
+			[ \"\$(cut -d' ' -f1,2 '$D/s3' | tr '\n' ',')\" = 'ACK 123.0.0.5,TIMEOUT,' ]"
+	else
+		skp "DHCP exchange on veth ports" "no gcc, python3, ip or user namespaces"
+	fi
+	if [ -f "$st/usr/libexec/nijika/nbdhcpd" ]; then
+		check "stage: nbdhcpd static aarch64, service enabled" sh -c "
+			readelf -h '$st/usr/libexec/nijika/nbdhcpd' | grep -q AArch64 &&
+			! readelf -l '$st/usr/libexec/nijika/nbdhcpd' | grep -q INTERP &&
+			[ -L '$st/etc/rc.d/S96nijika-halfbridge' ]"
+	else
+		skp "staged nbdhcpd" "not built (./build.sh)"
+	fi
 }
 
 # ------------------------------------------------- WiFi defaults (first boot)
@@ -2109,10 +2355,10 @@ EOF
 
 # ------------------------------------------------------------------- main
 
-groups="${*:-syntax json lint origin banks parsers wrapper ucimirror spi lanmgmt apply qos dhcpstatic easymesh bridge wifi ddns wireguard announce cpufreq kmod helpers stockshell bootenv fwu banner theme}"
+groups="${*:-syntax json lint origin banks parsers wrapper ucimirror spi lanmgmt apply qos dhcpstatic easymesh bridge halfbridge wifi ddns wireguard announce cpufreq kmod helpers stockshell bootenv fwu banner theme}"
 for g in $groups; do
 	case "$g" in
-		syntax|json|lint|origin|banks|parsers|wrapper|ucimirror|spi|lanmgmt|apply|qos|dhcpstatic|easymesh|bridge|wifi|ddns|wireguard|announce|cpufreq|kmod|helpers|stockshell|bootenv|fwu|banner|theme) "t_$g" ;;
+		syntax|json|lint|origin|banks|parsers|wrapper|ucimirror|spi|lanmgmt|apply|qos|dhcpstatic|easymesh|bridge|halfbridge|wifi|ddns|wireguard|announce|cpufreq|kmod|helpers|stockshell|bootenv|fwu|banner|theme) "t_$g" ;;
 		*) echo "unknown group: $g"; exit 2 ;;
 	esac
 done

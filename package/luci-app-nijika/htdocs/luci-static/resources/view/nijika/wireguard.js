@@ -344,6 +344,8 @@ return view.extend({
 		return m.render().then(function(node) {
 			if (uci.get('nijika', 'bridge', 'enabled') == '1')
 				nc.mapNotice(node, nc.bridgeNotice(_('In Bridge Mode this device has no Internet connection: the WireGuard interface is down. Set up WireGuard on the router on LAN1.')));
+			else if (uci.get('nijika', 'halfbridge', 'enabled') == '1')
+				nc.mapNotice(node, nc.halfBridgeNotice(_('In PPPoE Half-Bridge this device has no IPv4 Internet connection: the WireGuard interface is down. Set up WireGuard on the router on LAN1.')));
 			poll.add(L.bind(self.refresh, self), 5);
 			return node;
 		});

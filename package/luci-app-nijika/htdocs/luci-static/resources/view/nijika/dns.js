@@ -144,6 +144,8 @@ return view.extend({
 		return m.render().then(function(node) {
 			if (uci.get('nijika', 'bridge', 'enabled') == '1')
 				nc.mapNotice(node, nc.bridgeNotice(_('In Bridge Mode this device has no Internet connection: the DNS proxy does not run, and the router on LAN1 resolves names for its own LAN.')));
+			else if (uci.get('nijika', 'halfbridge', 'enabled') == '1')
+				nc.mapNotice(node, nc.halfBridgeNotice(_('In PPPoE Half-Bridge this device has no IPv4 Internet connection: the DNS proxy does not run. The routers on LAN1 receive the DNS servers of the PPPoE connection by DHCP.')));
 			return node;
 		});
 	}

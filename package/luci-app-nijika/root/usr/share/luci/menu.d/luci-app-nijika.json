@@ -61,6 +61,18 @@
 		}
 	},
 
+	"admin/network/halfbridge": {
+		"title": "PPPoE Half-Bridge",
+		"order": 15,
+		"action": {
+			"type": "view",
+			"path": "nijika/halfbridge"
+		},
+		"depends": {
+			"acl": [ "luci-app-nijika" ]
+		}
+	},
+
 	"admin/network/lan": {
 		"title": "LAN",
 		"order": 20,

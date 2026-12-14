@@ -21,7 +21,8 @@ nijika upgrade [--commit] <fw.bin>    write firmware to the other bank
 nijika mib get|set|def|all|chain      stock configuration database
 nijika boa [hidden|lan]               stock D-Link GUI on :8080: router-only or LAN
 nijika doh [on|off|url|add|del <upstream>|mode <mode>]   Secure DNS status / switch / upstreams / upstream mode
-nijika role [router|bridge]           Device role status / Bridge Mode (PON_0 bridged to LAN1) / back to Router
+nijika role [router|bridge|halfbridge]   Device role status / Bridge Mode (PON_0 bridged to LAN1) / PPPoE Half-Bridge (PPPoE address to LAN1) / back to Router
+nijika halfbridge [subnet <A.B.C.D/N>|subnet none|lease <s>|clear|--json]   PPPoE Half-Bridge status / routed subnet / lease time / clear the static leases
 nijika announce [on|off|lldp on|off|mndp on|off|once]   LLDP / MNDP neighbor announcements
 nijika cpu [<MHz>|default]            CPU clock status / set it (400-1200 MHz)
 nijika uci [sync|diff]                /etc/config/rtk against the stock flash
@@ -66,6 +67,11 @@ nijika banner | version | rtk [cmd]
 | `ddns.force_interval` | `86400` | an unchanged address is sent again after this many seconds |
 | `bridge.enabled` | not set | Bridge Mode (Quick Setup > Device Role, `nijika role bridge`): set by the role change, not by hand. Secure DNS, DDNS and WireGuard do not start while it is `1` |
 | `bridge.router` | not set | list of `KEY=VALUE`: the stock configuration values from before Bridge Mode, written back by the Router role |
+| `halfbridge.enabled` | not set | PPPoE Half-Bridge (Quick Setup > Device Role, `nijika role halfbridge`): set by the role change, not by hand. Secure DNS, DDNS and WireGuard do not start while it is `1` |
+| `halfbridge.router` | not set | list of `KEY=VALUE`: the stock configuration values from before PPPoE Half-Bridge, written back by the Router role |
+| `halfbridge.subnet` | not set | routed subnet of the ISP, `A.B.C.D/N` (N 24-30, the network address): its addresses go to LAN1 as well, with static leases. Not set, or not valid: the PPPoE address only |
+| `halfbridge.lease_time` | `300` | DHCP lease time on LAN1 in seconds: `300`, `600`, `1800` or `3600` |
+| `halfbridge.dns` | not set | list: DNS servers given on LAN1 (at most 4); not set: those of the PPPoE connection |
 | `wireguard.enabled` | `0` | WireGuard interface `wg0` (Services > WireGuard); peers in `wireguard_peer` sections |
 | `wireguard.listen_port` | `51820` | UDP port, opened in the stock firewall (IPv4 and IPv6) |
 | `wireguard.address` | `10.7.0.1/24` | the router's tunnel address(es) and subnet |

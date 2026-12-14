@@ -20,6 +20,18 @@
         "PORT": "8081"
       },
       "port": 8081
+    },
+    {
+      "name": "luci-mock-halfbridge",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "tools/luci-mock/server.py"
+      ],
+      "env": {
+        "MOCK_HALFBRIDGE": "subnet",
+        "PORT": "8082"
+      },
+      "port": 8082
     }
   ]
 }

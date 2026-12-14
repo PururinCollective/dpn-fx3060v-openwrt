@@ -1,0 +1,570 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+
+# PPPoE Half-Bridge, the running part (service nijika-halfbridge). The
+# Device Role and the settings: /usr/lib/nijika/halfbridge.sh.
+#
+#   halfbridge run             follow the PPPoE session of PON_0 (procd)
+#   halfbridge status [--json] state, addresses, leases of LAN1
+#   halfbridge clear           clear the static leases and leases of LAN1
+#
+# Start: LAN1 leaves br0, gets 192.0.2.1/32, its switch port is off until
+# the PPPoE session is up. The stock ifdown script of the PPP interface
+# gets one line that tells this service the session ended.
+#
+# PPPoE up (spppd has put the PPPoE address on ppp<n>):
+#   ppp<n>   192.0.2.1 peer <ISP gateway> in place of the PPPoE address,
+#            added first, so the routes through ppp<n> stay
+#   LAN1     routes: the PPPoE address /32 and the routed subnet; proxy
+#            ARP, no ICMP redirects; the switch port on
+#   nbdhcpd  DHCP server of LAN1: the PPPoE address, then the addresses of
+#            the routed subnet (static leases), lease time, the DNS servers
+#            of the PPPoE connection, its MTU
+#   iptables NIJIKA_HB_IN (INPUT): DHCP, and SSH, LuCI and ping to
+#            192.0.2.1 from the addresses of LAN1 only; nothing from ppp<n>
+#            to 192.0.2.1. NIJIKA_HB_FWD (FORWARD): LAN1 forwards only from
+#            its addresses (BCP 38), not to or from br0; everything else to
+#            and from LAN1 passes (no NAT, no SPI). TCP MSS clamped to the
+#            PPP MTU.
+# PPPoE down (ifdown script, or no address on ppp<n>): the switch port of
+#   LAN1 off (the routers see the link go down and ask again), the DHCP
+#   server stopped, the leases cleared (the static leases of a routed
+#   subnet kept), the routes removed.
+# Boot: /tmp is empty, so are the static leases.
+# Stop (Router role, a settings change): the PPPoE address back on ppp<n>,
+#   LAN1 back in br0 with its switch port on, rules and addresses removed.
+
+. /usr/lib/nijika/common.sh
+. /usr/lib/nijika/apply.sh
+. /usr/lib/nijika/bridge.sh
+. /usr/lib/nijika/halfbridge.sh
+
+NBDHCPD=/usr/libexec/nijika/nbdhcpd
+STATE=$HB_DIR/state
+PINS=$HB_DIR/pins
+LEASES=$HB_DIR/leases
+PIDF=$HB_DIR/nbdhcpd.pid
+CMDF=$HB_DIR/cmd
+EVENT=$RTK/var/nijika/halfbridge.event
+HOOK_TAG="# nijika-halfbridge"
+
+ipt() { "$RTK_RUN" /bin/iptables "$@" 2>/dev/null; }
+log() { logger -t nijika-halfbridge "$*"; }
+
+# --- state ----------------------------------------------------------------------
+
+ST=down PORT="" PPP="" WANIP="" GW="" SUBNET="" SUBNET_ERR="" SUBNET_WARN="" POOL="" SINCE=""
+DHCPSIG="" FWSIG="" SW=""
+
+state_load() {
+	[ -f "$STATE" ] || return 0
+	# KEY=VALUE lines written by state_save (addresses, names, numbers)
+	while IFS='=' read -r k v; do
+		case "$k" in
+			ST|PORT|PPP|WANIP|GW|SUBNET|SUBNET_ERR|SUBNET_WARN|POOL|SINCE) eval "$k=\$v" ;;
+		esac
+	done < "$STATE"
+}
+
+state_save() {
+	mkdir -p "$HB_DIR"
+	{
+		echo "ST=$ST"
+		echo "PORT=$PORT"
+		echo "PPP=$PPP"
+		echo "WANIP=$WANIP"
+		echo "GW=$GW"
+		echo "SUBNET=$SUBNET"
+		echo "SUBNET_ERR=$SUBNET_ERR"
+		echo "SUBNET_WARN=$SUBNET_WARN"
+		echo "POOL=$POOL"
+		echo "SINCE=$SINCE"
+	} > "$STATE.tmp" && mv "$STATE.tmp" "$STATE"
+}
+
+# --- interfaces -----------------------------------------------------------------
+
+# the PPP interface of PON_0 (ifIndex: PPP unit in bits 8-15, 255 none)
+ppp_if() {
+	local ifi u
+	ifi=$(mib_get "ATM_VC_TBL.$HB_WAN.ifIndex")
+	case "$ifi" in ''|*[!0-9]*) return 1 ;; esac
+	u=$(( (ifi >> 8) & 255 ))
+	[ "$u" != 255 ] && echo "ppp$u"
+}
+
+# LAN1 as the stock stack names its bridge port (eth0.2 -> eth0.2.0)
+lan1_if() {
+	local lan="" p
+	for p in $NIJIKA_LAN_PORTS; do
+		[ "${p#*=}" = LAN1 ] && lan=${p%%=*}
+	done
+	[ -n "$lan" ] || return 1
+	for p in /sys/class/net/br0/brif/*; do
+		p=${p##*/}
+		case "$p" in "$lan"|"$lan".*) echo "$p"; return 0 ;; esac
+	done
+	[ -d "/sys/class/net/$lan.0" ] && { echo "$lan.0"; return 0; }
+	[ -d "/sys/class/net/$lan" ] && { echo "$lan"; return 0; }
+	return 1
+}
+
+# switch port of LAN1 on or off (the PHY: the router on LAN1 sees the link)
+swport() {
+	[ "$SW" = "$1" ] && return 0
+	diag rt_port set port "$HB_SWPORT" state "$([ "$1" = on ] && echo enable || echo disable)" >/dev/null
+	SW=$1
+}
+
+sysctl_set() {
+	[ -w "/proc/sys/net/ipv4/conf/$1/$2" ] && echo "$3" > "/proc/sys/net/ipv4/conf/$1/$2"
+}
+
+# PUB/PGW: the PPPoE address of ppp<n> and its peer; DUM/DGW: 192.0.2.1 is
+# on it, with that peer. Return 1 when there is no ppp<n>.
+ppp_read() {
+	local l p
+	PUB="" PGW="" DUM="" DGW=""
+	[ -n "$PPP" ] && [ -d "/sys/class/net/$PPP" ] || return 1
+	# shellcheck disable=SC2046
+	set -- $(ip -4 -o addr show dev "$PPP" 2>/dev/null | awk '{
+		l = "-"; p = "-"
+		for (i = 1; i < NF; i++) { if ($i == "inet") l = $(i + 1); if ($i == "peer") p = $(i + 1) }
+		sub(/\/.*/, "", l); sub(/\/.*/, "", p)
+		print l, p
+	}')
+	while [ $# -ge 2 ]; do
+		l=$1 p=$2
+		shift 2
+		[ "$p" = - ] && p=""
+		hb_ip2int "$l" >/dev/null || continue
+		[ -z "$p" ] || hb_ip2int "$p" >/dev/null || p=""
+		if [ "$l" = "$HB_ADDR" ]; then
+			DUM=1 DGW=$p
+		elif [ -z "$PUB" ]; then
+			PUB=$l PGW=$p
+		fi
+	done
+	return 0
+}
+
+# --- stock ifdown script -----------------------------------------------------
+
+hook() {
+	local f="$RTK/var/ppp/ifdown_$PPP" line="echo down > /var/nijika/halfbridge.event $HOOK_TAG"
+	[ -n "$PPP" ] && [ -d "$RTK/var/ppp" ] || return 0
+	mkdir -p "$RTK/var/nijika"
+	if [ ! -s "$f" ]; then
+		printf '#!/bin/sh\n\n%s\n' "$line" > "$f"
+	elif ! grep -q "$HOOK_TAG" "$f"; then
+		if head -n 1 "$f" | grep -q '^#!'; then
+			sed -i "1a $line" "$f"
+		else
+			sed -i "1i $line" "$f"
+		fi
+	fi
+	chmod 755 "$f"
+}
+
+unhook() {
+	local f="$RTK/var/ppp/ifdown_$PPP"
+	[ -n "$PPP" ] && [ -f "$f" ] && sed -i "/$HOOK_TAG/d" "$f"
+	rm -f "$EVENT"
+}
+
+# --- LAN1 ---------------------------------------------------------------------
+
+lan_prepare() {
+	[ -e "/sys/class/net/br0/brif/$PORT" ] && ip link set dev "$PORT" nomaster
+	ip link set dev "$PORT" up
+	ip -4 -o addr show dev "$PORT" | grep -q " $HB_ADDR/32 " || ip addr add "$HB_ADDR/32" dev "$PORT"
+	sysctl_set "$PORT" proxy_arp 1
+	sysctl_set "$PORT" send_redirects 0
+	sysctl_set all send_redirects 0
+}
+
+lan_routes() {
+	ip route replace "$WANIP/32" dev "$PORT"
+	[ -z "$SUBNET" ] || ip route replace "$SUBNET" dev "$PORT"
+}
+
+lan_unroute() {
+	[ -z "$WANIP" ] || ip route del "$WANIP/32" dev "$PORT" 2>/dev/null
+	[ -z "$SUBNET" ] || ip route del "$SUBNET" dev "$PORT" 2>/dev/null
+}
+
+# --- firewall -----------------------------------------------------------------
+
+fw_jump() { # <chain> <rule...>: the rule first in <chain>, once
+	local c="$1"
+	shift
+	ipt -C "$c" "$@" || ipt -I "$c" 1 "$@"
+}
+
+fw_unjump() {
+	local c="$1"
+	shift
+	while ipt -C "$c" "$@"; do ipt -D "$c" "$@" || break; done
+}
+
+fw_apply() {
+	local sig="$PORT $PPP $WANIP $SUBNET" c n
+	n=$(ipt -L NIJIKA_HB_FWD -n | wc -l)
+	if [ "$FWSIG" != "$sig" ] || [ "${n:-0}" -lt 3 ]; then
+		ipt -N NIJIKA_HB_IN || ipt -F NIJIKA_HB_IN
+		ipt -N NIJIKA_HB_FWD || ipt -F NIJIKA_HB_FWD
+		ipt -A NIJIKA_HB_IN -p udp --dport 67 -j ACCEPT
+		for c in "$WANIP/32" $SUBNET; do
+			ipt -A NIJIKA_HB_IN -s "$c" -d "$HB_ADDR" -p tcp --dport 22 -j ACCEPT
+			ipt -A NIJIKA_HB_IN -s "$c" -d "$HB_ADDR" -p tcp --dport 80 -j ACCEPT
+			ipt -A NIJIKA_HB_IN -s "$c" -d "$HB_ADDR" -p icmp --icmp-type echo-request -j ACCEPT
+		done
+		ipt -A NIJIKA_HB_IN -j DROP
+		ipt -A NIJIKA_HB_FWD -i "$PORT" -o br0 -j DROP
+		ipt -A NIJIKA_HB_FWD -i br0 -o "$PORT" -j DROP
+		ipt -A NIJIKA_HB_FWD -i "$PORT" -o "$PPP" -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+		for c in "$WANIP/32" $SUBNET; do
+			ipt -A NIJIKA_HB_FWD -i "$PORT" -s "$c" -j ACCEPT
+		done
+		ipt -A NIJIKA_HB_FWD -i "$PORT" -j DROP
+		ipt -A NIJIKA_HB_FWD -o "$PORT" -j ACCEPT
+		FWSIG=$sig
+	fi
+	fw_jump INPUT -i "$PORT" -j NIJIKA_HB_IN
+	fw_jump INPUT -i "$PPP" -d "$HB_ADDR" -j DROP
+	fw_jump FORWARD -j NIJIKA_HB_FWD
+}
+
+fw_remove() {
+	fw_unjump INPUT -i "$PORT" -j NIJIKA_HB_IN
+	[ -z "$PPP" ] || fw_unjump INPUT -i "$PPP" -d "$HB_ADDR" -j DROP
+	fw_unjump FORWARD -j NIJIKA_HB_FWD
+	ipt -F NIJIKA_HB_IN && ipt -X NIJIKA_HB_IN
+	ipt -F NIJIKA_HB_FWD && ipt -X NIJIKA_HB_FWD
+	FWSIG=""
+}
+
+# --- DHCP server ----------------------------------------------------------------
+
+dhcp_pid() {
+	local pid
+	read -r pid < "$PIDF" 2>/dev/null
+	case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+	kill -0 "$pid" 2>/dev/null && echo "$pid"
+}
+
+dhcp_stop() {
+	local pid i=0
+	pid=$(dhcp_pid) && kill "$pid"
+	while [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && [ $i -lt 10 ]; do
+		sleep 1
+		i=$((i + 1))
+	done
+	rm -f "$PIDF"
+	DHCPSIG=""
+}
+
+# the DNS servers for LAN1: nijika.halfbridge.dns, else those of the PPPoE
+# connection (spppd: /var/ppp/resolv.conf.<ppp>, "<dns>@<address>" lines)
+dhcp_dns() {
+	local d n=0
+	d=$(uci -q get nijika.halfbridge.dns)
+	[ -n "$d" ] || d=$(cut -d@ -f1 "$RTK/var/ppp/resolv.conf.$PPP" 2>/dev/null)
+	for d in $d; do
+		hb_ip2int "$d" >/dev/null || continue
+		[ $n -lt 4 ] || break
+		echo "$d"
+		n=$((n + 1))
+	done
+}
+
+dhcp_start() {
+	local args a mtu
+	args="-i $PORT -s $HB_ADDR -t $(hb_lease_time) -l $LEASES"
+	for a in $POOL; do args="$args -a $a"; done
+	[ -z "$SUBNET" ] || args="$args -p $PINS -P"
+	for a in $(dhcp_dns); do args="$args -d $a"; done
+	read -r mtu < "/sys/class/net/$PPP/mtu" 2>/dev/null
+	case "$mtu" in ''|*[!0-9]*) ;; *) [ "$mtu" -ge 1500 ] || args="$args -m $mtu" ;; esac
+	[ "$args" = "$DHCPSIG" ] && dhcp_pid >/dev/null && return 0
+	dhcp_stop
+	[ -x "$NBDHCPD" ] || { log "$NBDHCPD not found: no DHCP server on LAN1"; return 1; }
+	# shellcheck disable=SC2086
+	"$NBDHCPD" $args </dev/null >/dev/null 2>&1 &
+	echo $! > "$PIDF"
+	DHCPSIG=$args
+}
+
+# --- session --------------------------------------------------------------------
+
+up() { # <PPPoE address> <gateway>
+	local old="$WANIP"
+	# ppp<n>: 192.0.2.1 first, then the PPPoE address away
+	if [ "$DUM" = 1 ] && [ "$DGW" != "$2" ]; then
+		ip addr del "$HB_ADDR" ${DGW:+peer "$DGW"} dev "$PPP" 2>/dev/null
+		DUM=""
+	fi
+	[ "$DUM" = 1 ] || ip addr add "$HB_ADDR" ${2:+peer "$2"} dev "$PPP"
+	if [ "$1" != "$HB_ADDR" ]; then
+		ip addr del "$1" ${2:+peer "$2"} dev "$PPP" 2>/dev/null ||
+			ip addr del "$1/32" dev "$PPP" 2>/dev/null
+	fi
+	ip -4 route show default | grep -q . || ip route add default dev "$PPP"
+
+	if [ -n "$old" ] && [ "$old" != "$1" ]; then
+		ip route del "$old/32" dev "$PORT" 2>/dev/null
+		# the address of the single address mode changed: its lease goes
+		[ -n "$SUBNET" ] || rm -f "$LEASES"
+	fi
+	WANIP=$1 GW=$2
+	POOL=$(hb_pool "$WANIP" "$SUBNET" | tr '\n' ' ')
+	POOL=${POOL% }
+	lan_prepare
+	lan_routes
+	fw_apply
+	dhcp_start
+	swport on
+	[ "$ST" = up ] && [ "$old" = "$WANIP" ] || log "up: $WANIP${SUBNET:+ and $SUBNET} on LAN1 via $HB_ADDR (ISP gateway ${GW:-none})"
+	[ "$ST" = up ] || SINCE=$(date +%s)
+	ST=up
+	state_save
+}
+
+down() {
+	swport off
+	dhcp_stop
+	lan_unroute
+	rm -f "$LEASES"
+	if [ "$ST" = up ]; then
+		log "down: PPPoE session of $PPP ended, LAN1 off until it is up again"
+		[ -n "$SUBNET" ] || WANIP=""
+	fi
+	ST=down SINCE=$(date +%s)
+	state_save
+}
+
+# Stop: the PPPoE address back on ppp<n> (the next start, or the stock
+# stack, finds it there), LAN1 back in br0
+teardown() {
+	dhcp_stop
+	if [ "$ST" = up ] && [ -n "$WANIP" ] && ppp_read && [ -z "$PUB" ]; then
+		ip addr add "$WANIP" ${GW:+peer "$GW"} dev "$PPP" 2>/dev/null
+		[ "$DUM" = 1 ] && ip addr del "$HB_ADDR" ${DGW:+peer "$DGW"} dev "$PPP" 2>/dev/null
+		ip -4 route show default | grep -q . || ip route add default dev "$PPP"
+	fi
+	lan_unroute
+	fw_remove
+	unhook
+	if [ -n "$PORT" ] && [ -d "/sys/class/net/$PORT" ]; then
+		ip addr del "$HB_ADDR/32" dev "$PORT" 2>/dev/null
+		sysctl_set "$PORT" proxy_arp 0
+		[ -d /sys/class/net/br0/bridge ] && [ ! -e "/sys/class/net/br0/brif/$PORT" ] &&
+			ip link set dev "$PORT" master br0
+	fi
+	SW=""
+	swport on
+	rm -f "$STATE" "$LEASES" "$CMDF"
+	log "stopped: LAN1 back in the LAN of this device"
+}
+
+# clear: the static leases and leases go, LAN1 goes down and up so the
+# routers ask again
+do_clear() {
+	dhcp_stop
+	rm -f "$PINS" "$LEASES"
+	log "static leases and leases of LAN1 cleared"
+	if [ "$ST" = up ]; then
+		swport off
+		sleep 3
+		dhcp_start
+		swport on
+	fi
+}
+
+# nothing to do (no PPPoE on PON_0, no LAN1): wait for the stop instead of
+# an exit that procd would answer with a restart every few seconds
+idle() {
+	trap 'exit 0' TERM INT
+	while :; do
+		sleep 3600 &
+		wait $!
+	done
+}
+
+run() {
+	local n=0 ev cmd
+	hb_on || exit 0
+	mkdir -p "$HB_DIR"
+	while ! vendor_up || [ ! -f "$RTK/var/run/.start_up_run_file" ]; do
+		sleep 2
+	done
+	state_load
+	PPP=$(ppp_if)
+	if [ -z "$PPP" ]; then
+		log "PON_0 has no PPP interface (not PPPoE): nothing to do"
+		idle
+	fi
+	[ -n "$PORT" ] || PORT=$(lan1_if)
+	if [ -z "$PORT" ]; then
+		log "LAN1 not found in the device profile (NIJIKA_LAN_PORTS)"
+		idle
+	fi
+	hb_subnet_get
+	SUBNET=$HB_SUBNET SUBNET_ERR=$HB_SUBNET_ERR SUBNET_WARN=$HB_SUBNET_WARN
+	[ -z "$SUBNET_ERR" ] || log "$SUBNET_ERR: the PPPoE address only"
+	[ -z "$SUBNET_WARN" ] || log "$SUBNET_WARN"
+	# a stopped daemon left its addresses: recover the PPPoE address of the
+	# state file when only 192.0.2.1 is on ppp<n>
+	PREV_ST=$ST
+	ST=down
+	SW=""
+	trap 'teardown; exit 0' TERM INT
+	lan_prepare
+	swport off
+	hook
+	state_save
+	if [ "$PREV_ST" = up ] && [ -n "$WANIP" ] && ppp_read && [ -z "$PUB" ] && [ "$DUM" = 1 ]; then
+		up "$WANIP" "$DGW"
+	fi
+
+	while :; do
+		ev=$(cat "$EVENT" 2>/dev/null)
+		rm -f "$EVENT"
+		cmd=$(cat "$CMDF" 2>/dev/null)
+		rm -f "$CMDF"
+		if ! ppp_read; then
+			[ "$ST" = down ] || down
+		else
+			[ "$ev" = down ] && [ "$ST" = up ] && down
+			if [ -n "$PUB" ]; then
+				up "$PUB" "$PGW"
+			elif [ "$ST" = up ] && [ "$DUM" != 1 ]; then
+				down
+			elif [ "$ST" = up ] && [ $((n % 5)) = 0 ]; then
+				# the stock stack may have put LAN1 back in br0 or rebuilt
+				# its iptables chains
+				lan_prepare
+				lan_routes
+				fw_apply
+				dhcp_start
+			fi
+		fi
+		[ "$ST" = down ] && [ $((n % 5)) = 0 ] && [ -e "/sys/class/net/br0/brif/$PORT" ] &&
+			ip link set dev "$PORT" nomaster
+		[ "$cmd" = clear ] && do_clear
+		[ $((n % 30)) = 0 ] && hook
+		n=$((n + 1))
+		sleep 2 &
+		wait $!
+	done
+}
+
+# --- status ---------------------------------------------------------------------
+
+# leases: <expiry epoch, 0 none> <mac> <ip> <static> <host>
+leases_list() {
+	local now
+	now=$(date +%s)
+	[ -f "$LEASES" ] || return 0
+	while read -r exp mac ip pin host; do
+		case "$exp" in ''|*[!0-9]*) continue ;; esac
+		[ "$exp" -gt "$now" ] && exp=$((exp - now)) || exp=0
+		echo "$mac $ip $exp $pin $host"
+	done < "$LEASES"
+}
+
+status() {
+	local running=0 lan mac ip exp pin host a
+	mkdir -p "$HB_DIR"
+	state_load
+	dhcp_pid >/dev/null && running=1
+	lan=$(ip -4 -o addr show dev br0 2>/dev/null | awk '{ for (i = 1; i < NF; i++) if ($i == "inet") { sub(/\/.*/, "", $(i + 1)); print $(i + 1); exit } }')
+	# not running: what the settings give
+	if [ ! -f "$STATE" ]; then
+		hb_subnet_get
+		SUBNET=$HB_SUBNET SUBNET_ERR=$HB_SUBNET_ERR SUBNET_WARN=$HB_SUBNET_WARN
+	fi
+	leases_list > "$HB_DIR/leases.$$" 2>/dev/null || : > "$HB_DIR/leases.$$"
+	if [ "$1" = --json ]; then
+		. /usr/share/libubox/jshn.sh
+		json_init
+		json_add_boolean enabled "$(hb_on && echo 1 || echo 0)"
+		# the role needs PON_0 as a PPPoE connection
+		vendor_up && json_add_boolean pppoe "$([ "$(mib_get "ATM_VC_TBL.$HB_WAN.ChannelMode")" = 2 ] && echo 1 || echo 0)"
+		json_add_string state "$( [ -f "$STATE" ] && echo "$ST" || echo stopped)"
+		json_add_string since "$SINCE"
+		json_add_string port "$PORT"
+		json_add_string ppp "$PPP"
+		json_add_string wan_ip "$WANIP"
+		json_add_string gateway "$GW"
+		json_add_string address "$HB_ADDR"
+		json_add_string lan_address "$lan"
+		json_add_string subnet_config "$(uci -q get nijika.halfbridge.subnet)"
+		json_add_string subnet "$SUBNET"
+		json_add_string subnet_error "$SUBNET_ERR"
+		json_add_string subnet_warning "$SUBNET_WARN"
+		json_add_int lease_time "$(hb_lease_time)"
+		json_add_boolean dhcp_running "$running"
+		json_add_array pool
+		for a in $POOL; do json_add_string "" "$a"; done
+		json_close_array
+		json_add_array leases
+		while read -r mac ip exp pin host; do
+			json_add_object
+			json_add_string mac "$mac"
+			json_add_string ip "$ip"
+			json_add_int expires "$exp"
+			json_add_boolean static "$pin"
+			json_add_string hostname "$( [ "$host" = - ] || echo "$host")"
+			json_close_object
+		done < "$HB_DIR/leases.$$"
+		json_close_array
+		json_dump
+		rm -f "$HB_DIR/leases.$$"
+		return
+	fi
+	echo "PPPoE Half-Bridge : $(hb_on && echo on || echo off)"
+	echo "state             : $( [ -f "$STATE" ] && echo "$ST" || echo stopped)"
+	[ -z "$PPP" ] || echo "PPP interface     : $PPP"
+	[ -z "$PORT" ] || echo "LAN1 interface    : $PORT"
+	[ -z "$WANIP" ] || echo "PPPoE address     : $WANIP (ISP gateway ${GW:-none})"
+	echo "gateway on LAN1   : $HB_ADDR (also the management address on LAN1)"
+	[ -z "$lan" ] || echo "LAN2-LAN4         : $lan"
+	if [ -n "$SUBNET" ]; then
+		echo "routed subnet     : $SUBNET (static leases)"
+	elif [ -n "$SUBNET_ERR" ]; then
+		echo "routed subnet     : not used: $SUBNET_ERR"
+	else
+		echo "routed subnet     : none (the PPPoE address only)"
+	fi
+	[ -z "$SUBNET_WARN" ] || echo "                    $SUBNET_WARN"
+	echo "lease time        : $(hb_lease_time) s"
+	[ -z "$POOL" ] || echo "addresses         : $POOL"
+	echo "DHCP server       : $([ $running = 1 ] && echo running || echo stopped)"
+	while read -r mac ip exp pin host; do
+		printf '  %-15s %s  %s%s  %s\n' "$ip" "$mac" "$([ "$exp" -gt 0 ] && echo "${exp}s" || echo '-')" \
+			"$([ "$pin" = 1 ] && echo ', static')" "$([ "$host" = - ] || echo "$host")"
+	done < "$HB_DIR/leases.$$"
+	rm -f "$HB_DIR/leases.$$"
+}
+
+clear_req() {
+	if [ ! -f "$STATE" ]; then
+		rm -f "$PINS" "$LEASES"
+		return 0
+	fi
+	echo clear > "$CMDF"
+	i=0
+	while [ -f "$CMDF" ] && [ $i -lt 10 ]; do
+		sleep 1
+		i=$((i + 1))
+	done
+	[ ! -f "$CMDF" ]
+}
+
+case "$1" in
+	run) run ;;
+	status) status "$2" ;;
+	clear) clear_req ;;
+	*) echo "usage: $0 run|status [--json]|clear"; exit 1 ;;
+esac

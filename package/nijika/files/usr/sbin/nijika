@@ -13,6 +13,7 @@
 . /usr/lib/nijika/fw.sh
 . /usr/lib/nijika/apply.sh
 . /usr/lib/nijika/bridge.sh
+. /usr/lib/nijika/halfbridge.sh
 
 CMD="$1"
 [ $# -gt 0 ] && shift
@@ -673,31 +674,99 @@ nijika_doh() {
 # LLDP and MikroTik MNDP out of the LAN ports (nijika-announce)
 # ------------------------------------------------------- device role ----
 
-# Device role (Quick Setup > Device Role): Router or Bridge Mode
-# (/usr/lib/nijika/bridge.sh). Mesh Node is set on Quick Setup or
+# Device role (Quick Setup > Device Role): Router, Bridge Mode
+# (/usr/lib/nijika/bridge.sh) or PPPoE Half-Bridge
+# (/usr/lib/nijika/halfbridge.sh). Mesh Node is set on Quick Setup or
 # Network > Wireless > EasyMesh.
 nijika_role() {
 	need_vendor
+	local rc
 	case "$1" in
-		bridge|router)
-			if [ "$1" = bridge ]; then bridge_enable; else bridge_disable; fi
-			local rc=$?
+		bridge)
+			bridge_enable
+			rc=$?
 			mib_commit
 			apply_run $BR_AREAS
 			/usr/libexec/rtk/bridge-isolate
 			bridge_services
 			[ $rc = 0 ] || die "$BR_ERR"
 			;;
+		halfbridge)
+			halfbridge_enable
+			rc=$?
+			mib_commit
+			apply_run $BR_AREAS
+			halfbridge_services
+			[ $rc = 0 ] || die "$BR_ERR"
+			;;
+		router)
+			if hb_on; then
+				halfbridge_disable
+				rc=$?
+				mib_commit
+				apply_run $BR_AREAS
+				halfbridge_services
+			else
+				bridge_disable
+				rc=$?
+				mib_commit
+				apply_run $BR_AREAS
+				/usr/libexec/rtk/bridge-isolate
+				bridge_services
+			fi
+			[ $rc = 0 ] || die "$BR_ERR"
+			;;
 		'') ;;
-		*) echo "usage: nijika role [router|bridge]"; return 1 ;;
+		*) echo "usage: nijika role [router|bridge|halfbridge]"; return 1 ;;
 	esac
 	if bridge_on; then
 		echo "Device role: Bridge Mode (PON_0 bridged to LAN1, WiFi off)"
+	elif hb_on; then
+		echo "Device role: PPPoE Half-Bridge (PPPoE address of PON_0 to LAN1, WiFi off)"
 	elif [ "$(mib_get MAP_CONTROLLER)" = 2 ]; then
 		echo "Device role: Mesh Node (EasyMesh agent)"
 	else
 		echo "Device role: Router"
 	fi
+}
+
+# PPPoE Half-Bridge settings and status (/usr/lib/nijika/halfbridge.sh,
+# /usr/libexec/nijika/halfbridge)
+nijika_halfbridge() {
+	local f=/usr/libexec/nijika/halfbridge restart=0
+	case "$1" in
+		''|status|show) ;;
+		--json) exec "$f" status --json ;;
+		subnet)
+			case "$2" in
+				'') echo "usage: nijika halfbridge subnet <A.B.C.D/N>|none"; return 1 ;;
+				none|off) uci -q delete nijika.halfbridge.subnet ;;
+				*)
+					hb_subnet_check "$2" || { echo "$HB_SUBNET_ERR"; return 1; }
+					[ -z "$HB_SUBNET_WARN" ] || echo "note: $HB_SUBNET_WARN"
+					uci set nijika.halfbridge=halfbridge
+					uci set nijika.halfbridge.subnet="$2"
+					;;
+			esac
+			restart=1 ;;
+		lease)
+			case " $HB_LEASE_TIMES " in
+				*" $2 "*) ;;
+				*) echo "usage: nijika halfbridge lease 300|600|1800|3600 (seconds)"; return 1 ;;
+			esac
+			uci set nijika.halfbridge=halfbridge
+			uci set nijika.halfbridge.lease_time="$2"
+			restart=1 ;;
+		clear)
+			"$f" clear || { echo "the PPPoE Half-Bridge service did not answer"; return 1; }
+			echo "Static leases and leases of LAN1 cleared." ;;
+		*) echo "usage: nijika halfbridge [status|--json|subnet <A.B.C.D/N>|subnet none|lease <s>|clear]"; return 1 ;;
+	esac
+	if [ $restart = 1 ]; then
+		uci commit nijika
+		hb_on && /etc/init.d/nijika-halfbridge restart
+	fi
+	"$f" status
 }
 
 nijika_announce() {
@@ -827,10 +896,19 @@ System
                                   https://b.hitoha.moe/dns-query), mode
                                   parallel (default), load_balance or
                                   fastest_addr
-  role [router|bridge]            Device role: status, or set it. bridge:
+  role [router|bridge|halfbridge] Device role: status, or set it. bridge:
                                   PON_0 bridged to LAN1, WiFi and LAN IPv6
-                                  off, no Internet for this device; router:
-                                  the settings before Bridge Mode again
+                                  off, no Internet for this device;
+                                  halfbridge: PPPoE on this device, the
+                                  PPPoE address to the router on LAN1 by
+                                  DHCP (gateway 192.0.2.1), WiFi and LAN
+                                  IPv6 off; router: the settings before
+                                  Bridge Mode or PPPoE Half-Bridge again
+  halfbridge [subnet <A.B.C.D/N>|subnet none|lease <s>|clear|--json]
+                                  PPPoE Half-Bridge: status; routed subnet
+                                  of the ISP (every address to LAN1, static
+                                  leases); lease time 300, 600, 1800 or
+                                  3600 s; clear the static leases
   announce [on|off|lldp on|off|mndp on|off|once]
                                   LLDP and MikroTik MNDP neighbor
                                   announcements out of the LAN ports
@@ -876,6 +954,7 @@ case "$CMD" in
 	apply) nijika_apply "$@" ;;
 	doh) nijika_doh "$@" ;;
 	role) nijika_role "$@" ;;
+	halfbridge) nijika_halfbridge "$@" ;;
 	announce) nijika_announce "$@" ;;
 	cpu) nijika_cpu "$@" ;;
 	reset) nijika_reset "$@" ;;

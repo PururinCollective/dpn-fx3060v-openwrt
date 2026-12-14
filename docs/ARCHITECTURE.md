@@ -441,6 +441,52 @@ the software one is groundwork (modules and `tc`, no page).
   queue that does not exist; hardware PIE acts on the path to the LAN
   only.
 
+## PPPoE Half-Bridge
+
+The Device Role of Quick Setup that gives the PPPoE address of PON_0 to the
+router on LAN1 (`/usr/lib/nijika/halfbridge.sh`, service
+`nijika-halfbridge`, `/usr/libexec/nijika/halfbridge`, DHCP server
+`/usr/libexec/nijika/nbdhcpd`). The stock stack keeps the PPPoE session
+(`spppd`) and its hardware path; PON_0 is set to `NAPT 0`, so the stock
+ruleset has no NAT for it.
+
+* PPPoE up: `spppd` puts the PPPoE address on `ppp<n>`. The service adds
+  `192.0.2.1 peer <ISP gateway>` first, then removes the PPPoE address: the
+  routes through `ppp<n>` stay (the last address of an interface takes its
+  routes with it), and the address is free for LAN1. LAN1 (the bridge port
+  of `NIJIKA_LAN_PORTS`, `eth0.2.0` on the A1) leaves `br0` and gets
+  `192.0.2.1/32`, proxy ARP, no ICMP redirects, routes for the PPPoE address
+  and the routed subnet, and its switch port on (`diag rt_port set port 0
+  state enable`).
+* `nbdhcpd` gives each router a /32 address with the router option and the
+  classless static routes (options 121 and 249: `192.0.2.1/32` on the link,
+  the default route through it), the PPP MTU (option 26) and the DNS
+  servers of `/var/ppp/resolv.conf.<ppp>` (`<dns>@<address>` lines). It
+  binds port 67 to LAN1 (`SO_BINDTODEVICE`), beside the stock `udhcpd` on
+  `br0`. With a routed subnet it keeps the first address of each MAC
+  address (static lease) in `/tmp/nijika/halfbridge/pins`; `/tmp` is empty
+  after a reboot.
+* iptables, chains of their own jumped to first (the stock stack rebuilds
+  its chains; the service checks them every 10 s): `NIJIKA_HB_IN` accepts
+  DHCP and SSH, LuCI and ping to 192.0.2.1 from the addresses of LAN1 and
+  drops the rest from LAN1; from `ppp<n>` nothing reaches 192.0.2.1.
+  `NIJIKA_HB_FWD` drops traffic between LAN1 and `br0`, forwards from LAN1
+  only packets with an address of LAN1 as source (BCP 38), clamps the TCP
+  MSS towards `ppp<n>` and accepts everything else to and from LAN1 (no
+  NAT, no SPI).
+* PPPoE down: `spppd` runs `/var/ppp/ifdown_<ppp>`, where the service has
+  added one line that writes `/var/nijika/halfbridge.event` (the stock
+  stack writes that script anew on a WAN change, the service adds the line
+  again). The switch port of LAN1 goes off, the DHCP server stops, the
+  leases go (the static leases of a routed subnet stay).
+* Stop (Router role, a settings change): the PPPoE address goes back on
+  `ppp<n>`, LAN1 back into `br0` with its switch port on, the rules and
+  addresses are removed.
+* Not yet measured on a device: whether the FC flow engine offloads the
+  routed flows between `ppp<n>` without its PPPoE address and LAN1 outside
+  `br0`. Without the offload the CPU forwards 160-215 Mbit/s (see Traffic
+  control above).
+
 ## Firewall and services
 
 The stock `startup` builds the iptables/ebtables ruleset, NAT, PPPoE

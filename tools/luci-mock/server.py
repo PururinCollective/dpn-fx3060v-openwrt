@@ -15,7 +15,8 @@ Views: /cgi-bin/luci/admin/status/overview and the paths of the menu.d files;
 /cgi-bin/luci/admin/nijika/<status|quicksetup|omci|identity|mib|firmware|settings>
 Login page: /cgi-bin/luci/login (?error: failed login, ?notice: the notice of a
 build from a fork or a copy). MOCK_MESH=wifi or wired starts as a mesh node
-(EasyMesh agent) with that backhaul; MOCK_BRIDGE=1 starts in Bridge Mode. LUCI_THEME=footstrap (default) or bootstrap picks
+(EasyMesh agent) with that backhaul; MOCK_BRIDGE=1 starts in Bridge Mode,
+MOCK_HALFBRIDGE=1 in PPPoE Half-Bridge (=subnet: with a routed /29). LUCI_THEME=footstrap (default) or bootstrap picks
 the page chrome. Footstrap pages are its real templates, without the ucode: the
 statements are left out, a table below answers the conditions and values.
 package/*/htdocs is served over the built www, so theme and view edits show up
@@ -266,14 +267,46 @@ def nijika_call(method, args):
     if method == 'bridge_set':
         # as rpcd: not from the EasyMesh agent role; the role is kept in
         # nijika.bridge.enabled
+        if args.get('enabled') and halfbridge_on():
+            return {'error': 'PPPoE Half-Bridge is set: set the Router role first'}
         if args.get('enabled') and UCI['rtk']['mib'].get('_role') == 'agent':
             return {'error': 'the EasyMesh agent role (Mesh Node) is set: set the Router role first'}
         UCI['nijika'].setdefault('bridge', {'.type': 'bridge', '.name': 'bridge', '.anonymous': False})
         UCI['nijika']['bridge']['enabled'] = '1' if args.get('enabled') else '0'
         return {'ok': True, 'applied': ['wanmode:0', 'wan:0', 'wan:1', 'ipv6lan', 'wlan'], 'reboot_required': False}
+    if method == 'halfbridge_get':
+        return halfbridge_status()
+    if method == 'halfbridge_set':
+        # as rpcd: subnet checked, not from Bridge Mode or the agent role
+        hb = UCI['nijika'].setdefault('halfbridge', {'.type': 'halfbridge', '.name': 'halfbridge', '.anonymous': False})
+        if 'subnet' in args:
+            if args['subnet']:
+                err = subnet_error(args['subnet'])
+                if err:
+                    return {'error': err}
+                hb['subnet'] = args['subnet']
+            else:
+                hb.pop('subnet', None)
+        if 'lease_time' in args:
+            if str(args['lease_time']) not in ('300', '600', '1800', '3600'):
+                return {'error': 'lease_time: 300, 600, 1800 or 3600'}
+            hb['lease_time'] = str(args['lease_time'])
+        if 'enabled' in args:
+            if args['enabled'] and bridge_on():
+                return {'error': 'Bridge Mode is set: set the Router role first'}
+            if args['enabled'] and UCI['rtk']['mib'].get('_role') == 'agent':
+                return {'error': 'the EasyMesh agent role (Mesh Node) is set: set the Router role first'}
+            hb['enabled'] = '1' if args['enabled'] else '0'
+            return {'ok': True, 'applied': ['wan:0', 'wan:1', 'ipv6lan', 'wlan'], 'reboot_required': False}
+        return {'ok': True}
+    if method == 'halfbridge_clear':
+        HB_PINS.clear()
+        return {'ok': True}
     if method == 'easymesh_set':
         if args.get('role') == 'agent' and bridge_on():
             return {'error': 'Bridge Mode is set: set the Router role first'}
+        if args.get('role') == 'agent' and halfbridge_on():
+            return {'error': 'PPPoE Half-Bridge is set: set the Router role first'}
         # as rpcd: an agent's LAN is a DHCP client (DHCP_MODE 3); from agent
         # to another role the DHCP server comes back (DHCP_MODE 2)
         mib = UCI['rtk']['mib']
@@ -308,6 +341,59 @@ def nijika_call(method, args):
 
 def bridge_on():
     return UCI['nijika'].get('bridge', {}).get('enabled') == '1'
+
+
+def halfbridge_on():
+    return UCI['nijika'].get('halfbridge', {}).get('enabled') == '1'
+
+
+# static leases of the routers on LAN1 (PPPoE Half-Bridge, routed subnet)
+HB_PINS = [('02:11:22:33:44:01', 'rb5009'), ('02:11:22:33:44:02', 'edgerouter')]
+
+
+def subnet_error(v):
+    """the checks of hb_subnet_check (halfbridge.sh), without the LAN overlap"""
+    m = re.match(r'^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})/(\d{1,2})$', v or '')
+    if not m or any(int(x) > 255 for x in m.groups()[:4]):
+        return 'Subnet %s is not in the form A.B.C.D/N' % v
+    n = int(m.group(5))
+    if n < 24 or n > 30:
+        return 'Subnet %s: the prefix length must be 24-30' % v
+    ip = 0
+    for x in m.groups()[:4]:
+        ip = ip * 256 + int(x)
+    if ip % (1 << (32 - n)):
+        net = ip - ip % (1 << (32 - n))
+        return 'Subnet %s is not aligned: the network address of /%d is %s' % (
+            v, n, '.'.join(str(net >> s & 255) for s in (24, 16, 8, 0)))
+    return ''
+
+
+def halfbridge_status():
+    """as /usr/libexec/nijika/halfbridge status --json"""
+    hb = UCI['nijika'].get('halfbridge', {})
+    on = hb.get('enabled') == '1'
+    sub = hb.get('subnet', '')
+    err = subnet_error(sub) if sub else ''
+    pool = ['203.0.113.7']
+    if sub and not err:
+        base, n = sub.split('/')
+        ip = 0
+        for x in base.split('.'):
+            ip = ip * 256 + int(x)
+        pool += ['.'.join(str(a >> s & 255) for s in (24, 16, 8, 0)) for a in range(ip, ip + (1 << (32 - int(n))))]
+    leases = []
+    if on:
+        now = int(time.time())
+        for i, (mac, host) in enumerate(HB_PINS[:len(pool) if sub and not err else 1]):
+            leases.append({'mac': mac, 'ip': pool[i], 'expires': 300 - (now % 300) if i == 0 else 0,
+                           'static': bool(sub and not err), 'hostname': host})
+    return {'enabled': on, 'pppoe': True, 'state': 'up' if on else 'stopped', 'since': str(int(BOOT)),
+            'port': 'eth0.2.0' if on else '', 'ppp': 'ppp0' if on else '', 'wan_ip': '203.0.113.7' if on else '',
+            'gateway': '198.51.100.1' if on else '', 'address': '192.0.2.1', 'lan_address': '192.168.0.1',
+            'subnet_config': sub, 'subnet': sub if sub and not err else '', 'subnet_error': err,
+            'subnet_warning': '', 'lease_time': int(hb.get('lease_time', '300')), 'dhcp_running': on,
+            'pool': pool if on else [], 'leases': leases}
 
 
 UCI = {'nijika': {
@@ -441,6 +527,10 @@ def rtk_uci():
 UCI['rtk'] = rtk_uci()
 if os.environ.get('MOCK_BRIDGE') == '1':
     UCI['nijika']['bridge'] = {'.type': 'bridge', '.name': 'bridge', '.anonymous': False, 'enabled': '1'}
+if os.environ.get('MOCK_HALFBRIDGE'):
+    UCI['nijika']['halfbridge'] = {'.type': 'halfbridge', '.name': 'halfbridge', '.anonymous': False, 'enabled': '1'}
+    if os.environ['MOCK_HALFBRIDGE'] == 'subnet':
+        UCI['nijika']['halfbridge']['subnet'] = '198.51.100.8/29'
 if os.environ.get('MOCK_MESH') in ('wifi', 'wired'):
     UCI['rtk']['mib'].update({'_role': 'agent', 'DHCP_MODE': '3'})
     UCI['nijika']['vendor']['easymesh'] = 'agent'

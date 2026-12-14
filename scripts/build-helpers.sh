@@ -7,6 +7,8 @@
 #   logrelay   /usr/libexec/rtk: runs on the OpenWrt side, static (musl)
 #   nbannounce /usr/libexec/nijika: LLDP and MNDP announcements, OpenWrt
 #              side, static (musl)
+#   nbdhcpd    /usr/libexec/nijika: DHCP server of LAN1 for PPPoE
+#              Half-Bridge, OpenWrt side, static (musl)
 #
 #   scripts/build-helpers.sh <stage-root>     (called by assemble.sh)
 #
@@ -75,3 +77,13 @@ if [ ! -x "$bin" ] || [ "$0" -nt "$bin" ] || [ -n "$(find "$nsrc" -newer "$bin" 
 	mv "$bin.tmp" "$bin"
 fi
 install -D -m 0755 "$bin" "$ROOT/usr/libexec/nijika/nbannounce"
+
+# nbdhcpd: DHCP server of LAN1 for PPPoE Half-Bridge (see the source)
+bin="$OUT/nbdhcpd"
+if [ ! -x "$bin" ] || [ "$0" -nt "$bin" ] || [ "$nsrc/nbdhcpd.c" -nt "$bin" ]; then
+	log "compiling nbdhcpd"
+	$ZIG cc -target aarch64-linux-musl -static -Os -s -Wall -Werror -o "$bin.tmp" "$nsrc/nbdhcpd.c" \
+		|| die "nbdhcpd: compile failed (ZIG='$ZIG')"
+	mv "$bin.tmp" "$bin"
+fi
+install -D -m 0755 "$bin" "$ROOT/usr/libexec/nijika/nbdhcpd"

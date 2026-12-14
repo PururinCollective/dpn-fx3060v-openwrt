@@ -174,9 +174,9 @@ limitations of stage 1.
   `reload_config` (or LuCI "Save & Apply") writes the changed options back
   with `flash set`.
 * **Quick Setup** (top menu, next to Log out): device role (Router, Bridge
-  Mode or Mesh Node, [docs/MESH.md](MESH.md)), GPON serial, PLOAM, LOID,
-  PPPoE WAN (VLAN, priority, MTU, ISP presets), WiFi 2.4/5 GHz, VoIP lines
-  1/2.
+  Mode, PPPoE Half-Bridge or Mesh Node, [docs/MESH.md](MESH.md)), GPON
+  serial, PLOAM, LOID, PPPoE WAN (VLAN, priority, MTU, ISP presets), WiFi
+  2.4/5 GHz, VoIP lines 1/2.
 * **Bridge Mode** (Quick Setup > Device Role, `nijika role bridge`): the
   Internet connection PON_0 becomes a bridged Ethernet connection on LAN1,
   untagged, for a router of the user that connects to the ISP itself
@@ -189,6 +189,38 @@ limitations of stage 1.
   Secure DNS, DDNS and WireGuard do not run, and System > Software cannot
   reach the package feeds. Router writes back the values from before Bridge
   Mode (`nijika.bridge.router`). Not from the Mesh Node role.
+* **PPPoE Half-Bridge** (Quick Setup > Device Role, Network > PPPoE
+  Half-Bridge, `nijika role halfbridge`, `nijika halfbridge`): the device
+  keeps the PPPoE connection PON_0, with the PPPoE and routing hardware
+  acceleration of the stock stack, and gives the PPPoE address by DHCP to
+  the router on LAN1, as a /32 address with the gateway 192.0.2.1 (RFC
+  5737; option 121 for the gateway outside the subnet, the PPP MTU, the DNS
+  servers of the PPPoE connection). The router on LAN1 has its WAN set to
+  DHCP and does not run PPPoE on its CPU. PON_0 has no NAT; its address is
+  taken off the PPP interface (192.0.2.1 in its place), so the device has no
+  IPv4 Internet connection of its own: Secure DNS, DDNS and WireGuard do not
+  run. LAN1 leaves the LAN bridge; LAN2-LAN4 stay on the LAN of the device
+  for management, without Internet. 192.0.2.1 is also the management
+  address from LAN1 (SSH, LuCI, ping, from the addresses of LAN1 only).
+  WiFi, the LAN IPv6 RA server and the DHCPv6 server are off; IPv6 is not
+  given to LAN1.
+  * *Routed Subnet*: the subnet the ISP routes to the PPPoE connection
+    (A.B.C.D/N, N 24-30, the network address): every address of it is given
+    out as well (network and broadcast address included, each router gets a
+    /32), so several routers share LAN1 through a switch. The first address
+    a router receives stays its address (static lease) until Clear Static
+    Leases or a reboot. A subnet that is not aligned (123.0.0.4/29) is not
+    used: the PPPoE address only.
+  * *Lease Time*: 5, 10, 30 minutes or 1 hour. A new router (new MAC
+    address) receives the address once the lease of the old one expires;
+    with more than 10 minutes, Clear Static Leases or reboot after a router
+    is replaced.
+  * PPPoE down: the switch port of LAN1 goes down, so the routers see the
+    link drop and ask again when it is up; the leases are cleared (the
+    static leases of a routed subnet stay).
+  * Router writes back the values from before PPPoE Half-Bridge
+    (`nijika.halfbridge.router`). Needs PON_0 as PPPoE. Not from Bridge
+    Mode or the Mesh Node role.
 * **LuCI "PON" menu**
   * *Authentication*: LOID, PLOAM password, device type, OMCI OLT mode (the
     stock GPON Settings page).
