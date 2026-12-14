@@ -89,10 +89,15 @@ extern int rt_gpon_activate(int initState);
 #define INFO_ID		0
 #define INFO_RECSIZE	40
 
-/* MIB_CE_ATM_VC_T of the stock V1.1.2 libmib (0x3c4 bytes): ifIndex at 0
- * (media << 16 | PPP unit << 8 | VC), cmode at 0x15 (boa formEth,
- * check_itfGroup) */
-#define VC_RECSIZE	0x3c4
+/* MIB_CE_ATM_VC_T (SDK mib.h, packed): ifIndex at 0 (media << 16 | PPP
+ * unit << 8 | VC), then vpi, qos, vci, pcr, scr, mbs, cdvt, encap, napt,
+ * napt_v6 (CONFIG_IPV6), cmode at 0x15 (boa formEth, check_itfGroup).
+ * The record sizes of the stock libmib builds, which differ only after
+ * these fields: 0x3c4 bytes (A1, stock V1.1.2), 0x408 bytes (B1, stock
+ * V2.0.6; cmode read back at 0x15 against `flash get`). An unknown size
+ * may move cmode (CONFIG_USER_NDPPD adds ndp_proxy before it): refused. */
+#define VC_RECSIZE_V1	0x3c4
+#define VC_RECSIZE_V2	0x408
 #define VC_CMODE	0x15
 #define CHANNEL_MODE_PPPOE	2
 #define CHANNEL_MODE_PPPOA	3
@@ -232,7 +237,8 @@ static int is_ppp(const unsigned char *rec)
 }
 
 /* formEth (edit) when the connection mode changed, stock V1.1.2 boa
- * 0x46e3f8. The mode is already written (flash set), the interface index
+ * 0x46e3f8; the SDK form (form_src_generic/fmwan.c) makes the same calls.
+ * The mode is already written (flash set), the interface index
  * is still the old one: resolveServiceDependency drops what named the old
  * interface (IGMP/MLD proxy, port forwards, routes, ...), then the record
  * gets a PPP unit for PPPoE or none (0xff) otherwise. Unlike the stock form
@@ -245,7 +251,7 @@ static int wan_mode(const char *arg)
 
 	if (!(rec = wan_record(arg)))
 		return 1;
-	if (wan_size != VC_RECSIZE) {
+	if (wan_size != VC_RECSIZE_V1 && wan_size != VC_RECSIZE_V2) {
 		fprintf(stderr, "rtk-apply: WAN record is %d bytes, not the known layout\n", wan_size);
 		free(rec);
 		return 1;
