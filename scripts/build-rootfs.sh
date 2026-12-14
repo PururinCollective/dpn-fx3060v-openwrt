@@ -79,6 +79,16 @@ NIJIKA_WIFI_MODE='${DEVICE_WIFI_MODE:-}'
 NIJIKA_WIFI_WIDTH='${DEVICE_WIFI_WIDTH:-}'
 EOF
 
+# ImageBuilder fix-up: GetABISuffix takes the ABI version as the text after
+# "=" on the "Tags:" line of `apk query`. Package indexes of the release
+# published after the ImageBuilder put more tags on that line
+# ("openwrt:abiversion=20260213 openwrt:section=libs"), and the suffix
+# becomes "20260213 openwrt:section", a package apk cannot find. Take the
+# openwrt:abiversion tag only.
+sed -i "s/| grep openwrt:abiversion | awk -F= '{print \$\$2; exit}')/| tr ' ' '\\\\n' | sed -n 's\/^openwrt:abiversion=\/\/p' | head -n 1)/" \
+	"$IB_DIR/Makefile"
+grep -q "grep openwrt:abiversion | awk" "$IB_DIR/Makefile" && die "ImageBuilder Makefile: GetABISuffix not patched"
+
 # Compute the package list: armsr defaults minus kmods/removed, plus ours.
 ib_info=$(make -s -C "$IB_DIR" info)
 defaults=$(sed -n 's/^Default Packages: //p' <<<"$ib_info")
