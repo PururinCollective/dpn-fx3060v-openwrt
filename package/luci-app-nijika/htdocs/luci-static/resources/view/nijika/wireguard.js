@@ -342,6 +342,8 @@ return view.extend({
 		this.box = nc.mapStatusBox(m, E('div', {}, statusBox(self.st)));
 
 		return m.render().then(function(node) {
+			if (uci.get('nijika', 'bridge', 'enabled') == '1')
+				nc.mapNotice(node, nc.bridgeNotice(_('In Bridge Mode this device has no Internet connection: the WireGuard interface is down. Set up WireGuard on the router on LAN1.')));
 			poll.add(L.bind(self.refresh, self), 5);
 			return node;
 		});

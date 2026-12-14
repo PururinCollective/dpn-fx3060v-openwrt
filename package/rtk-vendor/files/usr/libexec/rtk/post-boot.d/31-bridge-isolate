@@ -1,0 +1,7 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+
+# Bridge Mode: PON_0 on LAN1 only, in the stock ebtables the vendor boot
+# has built (see /usr/libexec/rtk/bridge-isolate). nijika-housekeep
+# re-checks it, the stock stack rebuilds its chains on WAN changes.
+exec /usr/libexec/rtk/bridge-isolate

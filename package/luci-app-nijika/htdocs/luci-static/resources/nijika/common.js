@@ -243,6 +243,8 @@ return baseclass.extend({
 	callCpuStatus: rpc.declare({ object: 'nijika', method: 'cpu_status' }),
 	callMeshStatus: rpc.declare({ object: 'nijika', method: 'mesh_status' }),
 	callUciGet: rpc.declare({ object: 'uci', method: 'get', params: [ 'config', 'section', 'option' ], expect: { value: '' } }),
+	callBridgeGet: rpc.declare({ object: 'nijika', method: 'bridge_get' }),
+	callBridgeSet: rpc.declare({ object: 'nijika', method: 'bridge_set', params: [ 'enabled' ] }),
 	callNetDevices: rpc.declare({ object: 'luci-rpc', method: 'getNetworkDevices', expect: { '': {} } }),
 	callDdnsStatus: rpc.declare({ object: 'nijika', method: 'ddns_status' }),
 	callDdnsUpdate: rpc.declare({ object: 'nijika', method: 'ddns_update' }),
@@ -311,6 +313,38 @@ return baseclass.extend({
 			});
 		}
 		return this._mesh;
+	},
+
+	/* Bridge Mode (Quick Setup > Device Role): PON_0 bridged to LAN1, no
+	 * Internet connection for this device. Resolves to true or false. */
+	bridgeMode: function() {
+		var now = Date.now();
+		if (!this._brAt || now - this._brAt > 2500) {
+			this._brAt = now;
+			this._br = L.resolveDefault(this.callUciGet('nijika', 'bridge', 'enabled'), '').then(function(v) {
+				return v == '1';
+			});
+		}
+		return this._br;
+	},
+
+	/* the note of a page that needs the Internet connection of this device */
+	bridgeNotice: function(what) {
+		return E('div', { 'class': 'alert-message warning' }, [
+			E('strong', {}, _('Not available in Bridge Mode.')), ' ',
+			what || _('In Bridge Mode this device has no Internet connection of its own: PON_0 is bridged to LAN1 and the router on LAN1 connects to the ISP.'),
+			' ', E('a', { 'href': L.url('admin/quicksetup') }, _('Quick Setup > Device Role'))
+		]);
+	},
+
+	/* a note under the title and description of a rendered form.Map */
+	mapNotice: function(node, el) {
+		var d = node.querySelector('.cbi-map-descr') || node.querySelector('h2');
+		if (d && d.parentNode)
+			d.parentNode.insertBefore(el, d.nextSibling);
+		else
+			node.insertBefore(el, node.firstChild);
+		return node;
 	},
 
 	/* Linux interface counters for the Overview cards of one poll */

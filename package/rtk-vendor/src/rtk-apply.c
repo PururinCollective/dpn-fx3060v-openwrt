@@ -62,6 +62,10 @@ extern int setupMultiAPController(char *role, char *role_prev, char *backhaul_li
 extern void setupMultiAPAgent(char *role, char *role_prev, char *backhaul_link,
 			      unsigned char *dhcp_mode);
 extern int setupDHCPClient(void);
+/* ipv6_info.h */
+extern void restartRadvd(void);
+extern int restart_IPV6Filter(void);
+extern int restart_default_dhcpv6_server(void);
 extern void setupMultiAP_TMAuto(void);
 extern void setupMultiAPDisabled(void);
 /* Active DHCP Clients (libmib, as called by boa's dhcpClientList; SDK
@@ -104,6 +108,7 @@ static int usage(void)
 	      "  qos           after the change: QoS policies, classification, traffic shaping\n"
 	      "  lan           LAN address and DHCP server\n"
 	      "  dhcp          DHCP server only (MAC_BASE_DHCP_TBL)\n"
+	      "  ipv6-lan      LAN IPv6: RA server (V6_RADVD_*), DHCPv6 server (DHCPV6_MODE)\n"
 	      "  upnp          UPnP daemon (UPNP, UPNP_EXT_ITF)\n"
 	      "  wan-down <n>  before ATM_VC_TBL record <n> changes: take its connection down\n"
 	      "  wan-up <n>    after the change: bring record <n> up again, resync VoIP\n"
@@ -326,6 +331,13 @@ int main(int argc, char **argv)
 		/* formTcpipLanSetup (LAN IP change), formDhcpd */
 		restart_lanip();
 		restart_dhcp();
+	} else if (!strcmp(cmd, "ipv6-lan")) {
+		/* formRadvdSetup, after its Commit: the RA server, the IPv6
+		 * filter and the DHCPv6 server (formDhcpv6 restarts the last
+		 * one only) */
+		restartRadvd();
+		restart_IPV6Filter();
+		restart_default_dhcpv6_server();
 	} else if (!strcmp(cmd, "dhcp")) {
 		/* formmacBase (MAC-Based Assignment), after its chain writes */
 		restart_dhcp();

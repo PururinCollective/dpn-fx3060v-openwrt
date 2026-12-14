@@ -295,6 +295,8 @@ return view.extend({
 		this.box = nc.mapStatusBox(m, E('div', {}, addressBox(self.st, self)));
 
 		return m.render().then(function(node) {
+			if (uci.get('nijika', 'bridge', 'enabled') == '1')
+				nc.mapNotice(node, nc.bridgeNotice(_('In Bridge Mode the public address is the address of the router on LAN1: DDNS does not run on this device. Set up DDNS on that router.')));
 			poll.add(L.bind(self.refresh, self), 5);
 			return node;
 		});

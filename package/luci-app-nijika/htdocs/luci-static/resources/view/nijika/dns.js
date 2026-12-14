@@ -4,6 +4,7 @@
 'require view';
 'require form';
 'require uci';
+'require nijika.common as nc';
 
 /*
  * Services > Secure DNS: dnsproxy (AdGuard) as the DNS server of the LAN and
@@ -140,6 +141,10 @@ return view.extend({
 		o.placeholder = '5054';
 		o.depends('enabled', '1');
 
-		return m.render();
+		return m.render().then(function(node) {
+			if (uci.get('nijika', 'bridge', 'enabled') == '1')
+				nc.mapNotice(node, nc.bridgeNotice(_('In Bridge Mode this device has no Internet connection: the DNS proxy does not run, and the router on LAN1 resolves names for its own LAN.')));
+			return node;
+		});
 	}
 });

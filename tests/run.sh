@@ -6,7 +6,7 @@
 #   tests/run.sh                 every group
 #   tests/run.sh parsers fwu     some groups
 #
-# Groups: syntax json lint origin banks parsers wrapper ucimirror spi lanmgmt apply qos dhcpstatic easymesh wifi ddns wireguard announce cpufreq kmod helpers stockshell bootenv fwu banner theme
+# Groups: syntax json lint origin banks parsers wrapper ucimirror spi lanmgmt apply qos dhcpstatic easymesh bridge wifi ddns wireguard announce cpufreq kmod helpers stockshell bootenv fwu banner theme
 # Needs busybox (the router's shell and awk) and python3 (JSON checks).
 # `fwu` needs a factory image in bin/ (./build.sh). Fixtures in
 # tests/fixtures/ are real A1 captures (tools/probe.sh, tools/omci-capture.sh)
@@ -666,6 +666,7 @@ t_apply() {
 	check "band steering and EasyMesh keys restart WiFi" sh -c "[ \"$(areas WIFI_STA_CONTROL MAP_DEVICE_NAME)\" = 'wlan' ]"
 	check "LAN page keys: port, LAN, snooping, LAN<->WiFi blocking" sh -c "[ \"$(areas SW_PORT_TBL.3.Enable MP_MODE WLAN_BLOCK_ETH2WIR LAN_IP_ADDR)\" = 'port:3 lan snooping wlanblock' ]"
 	check "device type / OLT mode: one OMCI restart, after the PLOAM" sh -c "[ \"$(areas OMCI_OLT_MODE GPON_PLOAM_PASSWD DEVICE_TYPE)\" = 'ploam omci' ]"
+	check "LAN IPv6 keys: ipv6lan (formRadvdSetup, formDhcpv6), after the LAN" sh -c "[ \"$(areas DHCPV6_MODE V6_RADVD_ENABLE LAN_IP_ADDR DHCPV6S_DEFAULT_LEASE)\" = 'lan ipv6lan' ]"
 	check "SPI keys are firewall (IPv4, IPv6, session, MAC, DMZ, rules)" sh -c "[ \"$(areas V6_IPF_OUT_ACTION V6_SESSION_FW_ENABLE MACF_IN_ACTION DMZ_IP IP_PORT_FILTER_TBL.1.dip)\" = 'firewall' ]"
 	run() { # live_apply code -> rtk calls and the return code, one line
 		: > "$D/calls"; : > "$D/log"; printf '%s' "$1" > "$D/live"
@@ -902,6 +903,94 @@ t_easymesh() {
 		[ -z \"$(bh MAP_CONTROLLER=0 WLAN_MBSSIB_TBL.1.multiap_bss_type=64)\" ]"
 	check "backhaul of an agent: the enabled backhaul station (record 5)" sh -c "
 		[ \"$(bh MAP_CONTROLLER=2 WLAN1_MBSSIB_TBL.5.multiap_bss_type=128 WLAN1_MBSSIB_TBL.5.wlanDisabled=0 WLAN_MBSSIB_TBL.5.multiap_bss_type=128 WLAN_MBSSIB_TBL.5.wlanDisabled=1)\" = 1 ]"
+}
+
+# ------------------------------------------------ Bridge Mode (Device Role)
+
+t_bridge() {
+	echo "bridge (Device Role Bridge Mode: PON_0 to LAN1, Router restores)"
+	local D="$W/bridge"
+	mkdir -p "$D"
+	# stubs: the stock configuration in a KEY=VALUE file, uci in a file
+	# (option lines KEY=VALUE, list entries KEY+=VALUE), rtk records the
+	# rtk-apply calls; $D/fail names a key whose flash set fails
+	cat > "$D/env.sh" <<'EOF'
+mib_get() { sed -n "s/^$1=//p" "$D/mib" | head -n 1; }
+mib_set() {
+	[ "$1" = "$(cat "$D/fail" 2>/dev/null)" ] && return 1
+	grep -v "^$1=" "$D/mib" > "$D/mib.new"; echo "$1=$2" >> "$D/mib.new"; mv "$D/mib.new" "$D/mib"
+	echo "WRITE $1" >> "$D/calls"
+}
+rtk() { echo "$*" >> "$D/calls"; }
+logger() { :; }
+uci() {
+	[ "$1" = -q ] && shift
+	local k v
+	case "$1" in
+		get)
+			k=$2
+			v=$(sed -n "s/^$k+=//p" "$D/uci" | tr '\n' ' ')
+			[ -n "$v" ] && { echo "${v% }"; return 0; }
+			v=$(sed -n "s/^$k=//p" "$D/uci")
+			[ "$k" = nijika.vendor.live_apply ] && return 1
+			[ -n "$v" ] || return 1
+			echo "$v" ;;
+		set) k=${2%%=*}; grep -v "^$k=" "$D/uci" > "$D/uci.new"; echo "$2" >> "$D/uci.new"; mv "$D/uci.new" "$D/uci" ;;
+		add_list) echo "${2%%=*}+=${2#*=}" >> "$D/uci" ;;
+		delete) grep -v "^$2[=+.]" "$D/uci" > "$D/uci.new"; mv "$D/uci.new" "$D/uci" ;;
+		commit) ;;
+	esac
+}
+EOF
+	sed -i "1i D='$D'" "$D/env.sh"
+	printf '%s\n' "ATM_VC_TBL.0.ChannelMode=2" "ATM_VC_TBL.0.BridgeType=2" "ATM_VC_TBL.0.NAPT=1" \
+		"ATM_VC_TBL.0.DefaultGW=1" "ATM_VC_TBL.0.itfGroup=16375" "ATM_VC_TBL.0.vlanTagGrp=0" \
+		"ATM_VC_TBL.1.ChannelMode=0" "ATM_VC_TBL.1.itfGroup=9" \
+		"ATM_VC_TBL.2.ChannelMode=1" "ATM_VC_TBL.2.itfGroup=0" \
+		"WLAN_MBSSIB_TBL.0.wlanDisabled=0" "V6_RADVD_ENABLE=1" "DHCPV6_MODE=2" "MAP_CONTROLLER=1" > "$D/router"
+	br() { # function [MAP_CONTROLLER] -> "rc areas", the calls in $D/calls
+		"$BB" sh -c ". '$D/env.sh'; . '$LIB/apply.sh'; . '$LIB/bridge.sh'; $1; echo \"\$? \$BR_AREAS\""
+	}
+	cp "$D/router" "$D/mib"; : > "$D/uci"; : > "$D/calls"; rm -f "$D/fail"
+	check "on: areas WAN mode, both WAN records, LAN IPv6, WiFi" sh -c "[ \"$(br bridge_enable)\" = '0 wanmode:0 wan:0 wan:1 ipv6lan wlan' ]"
+	check "on: PON_0 bridged Ethernet on LAN1 only, no NAT, no default route" sh -c "
+		grep -qx ATM_VC_TBL.0.ChannelMode=0 '$D/mib' && grep -qx ATM_VC_TBL.0.BridgeType=0 '$D/mib' &&
+		grep -qx ATM_VC_TBL.0.NAPT=0 '$D/mib' && grep -qx ATM_VC_TBL.0.DefaultGW=0 '$D/mib' &&
+		grep -qx ATM_VC_TBL.0.itfGroup=1 '$D/mib' && grep -qx ATM_VC_TBL.0.vlanTagGrp=0 '$D/mib'"
+	check "on: LAN1 removed from the IPTV connection, LAN4 kept; PON_2 unchanged" sh -c "
+		grep -qx ATM_VC_TBL.1.itfGroup=8 '$D/mib' && grep -qx ATM_VC_TBL.2.itfGroup=0 '$D/mib'"
+	check "on: WiFi off, RA and DHCPv6 server off, no second radio written" sh -c "
+		grep -qx WLAN_MBSSIB_TBL.0.wlanDisabled=1 '$D/mib' && grep -qx V6_RADVD_ENABLE=0 '$D/mib' &&
+		grep -qx DHCPV6_MODE=0 '$D/mib' && ! grep -q WLAN1_ '$D/mib'"
+	check "on: each WAN record taken down before its first write, once" sh -c "
+		[ \"\$(grep -n 'wan-down 0' '$D/calls' | cut -d: -f1)\" -lt \"\$(grep -n 'WRITE ATM_VC_TBL.0' '$D/calls' | head -n 1 | cut -d: -f1)\" ] &&
+		[ \"\$(grep -n 'wan-down 1' '$D/calls' | cut -d: -f1)\" -lt \"\$(grep -n 'WRITE ATM_VC_TBL.1' '$D/calls' | cut -d: -f1)\" ] &&
+		[ \"\$(grep -c wan-down '$D/calls')\" = 2 ]"
+	check "on: enabled, the old values saved, nothing saved twice" sh -c "
+		grep -qx nijika.bridge.enabled=1 '$D/uci' && grep -qx nijika.bridge.router+=ATM_VC_TBL.0.itfGroup=16375 '$D/uci' &&
+		[ \"\$(grep -c 'router+=' '$D/uci')\" = 9 ]"
+	: > "$D/calls"
+	check "on again: nothing written" sh -c "[ \"$(br bridge_enable)\" = '0 ' ] && [ ! -s '$D/calls' ]"
+	check "Router: the same areas, every value as before Bridge Mode" sh -c "
+		[ \"$(br bridge_disable)\" = '0 wanmode:0 wan:0 wan:1 ipv6lan wlan' ] &&
+		sort '$D/mib' > '$D/a' && sort '$D/router' > '$D/b' && cmp -s '$D/a' '$D/b'"
+	check "Router: disabled, saved values removed" sh -c "
+		grep -qx nijika.bridge.enabled=0 '$D/uci' && ! grep -q 'router+=' '$D/uci'"
+	cp "$D/router" "$D/mib"; : > "$D/uci"; : > "$D/calls"
+	sed -i 's/^MAP_CONTROLLER=1/MAP_CONTROLLER=2/' "$D/mib"
+	check "Mesh Node (EasyMesh agent): refused, nothing written" sh -c "
+		[ \"$(br bridge_enable)\" = '1 ' ] && ! grep -q WRITE '$D/calls' && [ ! -s '$D/uci' ]"
+	cp "$D/router" "$D/mib"; : > "$D/uci"; : > "$D/calls"; echo V6_RADVD_ENABLE > "$D/fail"
+	check "a failed write: the written keys back as before, Bridge Mode off" sh -c "
+		[ \"$(br bridge_enable | cut -d' ' -f1)\" = 1 ] &&
+		sort '$D/mib' > '$D/a' && sort '$D/router' > '$D/b' && cmp -s '$D/a' '$D/b' &&
+		! grep -q nijika.bridge '$D/uci'"
+	rm -f "$D/fail"
+	check "services: Secure DNS, DDNS and WireGuard do not run in Bridge Mode" sh -c "
+		grep -q 'br bridge enabled' '$TOP/package/rtk-vendor/files/etc/init.d/nijika-doh' &&
+		grep -q 'br bridge enabled' '$TOP/package/rtk-vendor/files/usr/libexec/rtk/doh-apply' &&
+		grep -q 'br bridge enabled' '$TOP/package/rtk-vendor/files/etc/init.d/nijika-ddns' &&
+		grep -q 'br bridge enabled' '$TOP/package/rtk-vendor/files/etc/init.d/nijika-wireguard'"
 }
 
 # ------------------------------------------------- WiFi defaults (first boot)
@@ -2020,10 +2109,10 @@ EOF
 
 # ------------------------------------------------------------------- main
 
-groups="${*:-syntax json lint origin banks parsers wrapper ucimirror spi lanmgmt apply qos dhcpstatic easymesh wifi ddns wireguard announce cpufreq kmod helpers stockshell bootenv fwu banner theme}"
+groups="${*:-syntax json lint origin banks parsers wrapper ucimirror spi lanmgmt apply qos dhcpstatic easymesh bridge wifi ddns wireguard announce cpufreq kmod helpers stockshell bootenv fwu banner theme}"
 for g in $groups; do
 	case "$g" in
-		syntax|json|lint|origin|banks|parsers|wrapper|ucimirror|spi|lanmgmt|apply|qos|dhcpstatic|easymesh|wifi|ddns|wireguard|announce|cpufreq|kmod|helpers|stockshell|bootenv|fwu|banner|theme) "t_$g" ;;
+		syntax|json|lint|origin|banks|parsers|wrapper|ucimirror|spi|lanmgmt|apply|qos|dhcpstatic|easymesh|bridge|wifi|ddns|wireguard|announce|cpufreq|kmod|helpers|stockshell|bootenv|fwu|banner|theme) "t_$g" ;;
 		*) echo "unknown group: $g"; exit 2 ;;
 	esac
 done

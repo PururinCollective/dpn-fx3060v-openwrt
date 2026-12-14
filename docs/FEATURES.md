@@ -173,9 +173,22 @@ limitations of stage 1.
   (`uci get rtk.mib.LAN_IP_ADDR`, `uci get rtk.ATM_VC_TBL_0.vid`); a commit plus
   `reload_config` (or LuCI "Save & Apply") writes the changed options back
   with `flash set`.
-* **Quick Setup** (top menu, next to Log out): device role (Router or Mesh
-  Node, [docs/MESH.md](MESH.md)), GPON serial, PLOAM, LOID, PPPoE WAN
-  (VLAN, priority, MTU, ISP presets), WiFi 2.4/5 GHz, VoIP lines 1/2.
+* **Quick Setup** (top menu, next to Log out): device role (Router, Bridge
+  Mode or Mesh Node, [docs/MESH.md](MESH.md)), GPON serial, PLOAM, LOID,
+  PPPoE WAN (VLAN, priority, MTU, ISP presets), WiFi 2.4/5 GHz, VoIP lines
+  1/2.
+* **Bridge Mode** (Quick Setup > Device Role, `nijika role bridge`): the
+  Internet connection PON_0 becomes a bridged Ethernet connection on LAN1,
+  untagged, for a router of the user that connects to the ISP itself
+  (PPPoE login on that router). LAN2-LAN4 stay on the LAN of the device
+  (192.168.0.1, DHCP server) for management, without Internet. WiFi, the
+  LAN IPv6 RA server and the DHCPv6 server are off, so the router on LAN1
+  receives no Router Advertisement of the device. The other WAN
+  connections (VoIP, IPTV, TR-069) are not changed, except that LAN1 leaves
+  their port mapping. The device has no Internet connection of its own:
+  Secure DNS, DDNS and WireGuard do not run, and System > Software cannot
+  reach the package feeds. Router writes back the values from before Bridge
+  Mode (`nijika.bridge.router`). Not from the Mesh Node role.
 * **LuCI "PON" menu**
   * *Authentication*: LOID, PLOAM password, device type, OMCI OLT mode (the
     stock GPON Settings page).

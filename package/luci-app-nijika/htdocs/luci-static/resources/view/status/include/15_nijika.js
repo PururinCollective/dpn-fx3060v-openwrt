@@ -20,8 +20,8 @@
  * and the traffic of the backhaul. A mesh node has no fibre: no PON or OMCI
  * method is called there.
  *
- * Data: rpcd nijika status, cpu_status, wan_status and mesh_status, luci-rpc
- * getNetworkDevices. Each card
+ * Data: rpcd nijika status, cpu_status, wan_status and mesh_status, Bridge
+ * Mode (uci nijika.bridge.enabled), luci-rpc getNetworkDevices. Each card
  * is built once and updated in place: a re-inserted node restarts the
  * animation. The style sheet stays in the card: the Footstrap router keeps a
  * style sheet in #view. Motion is CSS transform and opacity only, off with
@@ -326,7 +326,7 @@ var card = {
 		return pc;
 	},
 
-	update: function(st, wans, devs, cpu) {
+	update: function(st, wans, devs, cpu, bridge) {
 		var R = this.rows, self = this;
 		var los = !!st.los, rx = parseFloat(st.rx_dbm), tx = parseFloat(st.tx_dbm), temp = parseFloat(st.temp_c);
 		var o5 = /^O5/.test(st.state || ''), key = (st.state || '').substr(0, 2);
@@ -367,9 +367,13 @@ var card = {
 			(isNaN(temp) ? '-' : '%.1f °C'.format(temp)) + (isNaN(ct) ? '' : ' / %.1f °C'.format(ct)),
 			isNaN(ct) ? _('BOSA') : _('BOSA / CPU'));
 
-		/* the WAN connection of the default route */
-		var w = nc.wanDefault(wans);
-		if (w)
+		/* the WAN connection of the default route; in Bridge Mode PON_0,
+		 * bridged to LAN1 */
+		var w = bridge ? wans.filter(function(x) { return x.index == 0; })[0] : nc.wanDefault(wans);
+		if (bridge)
+			this.put(R.wan, w && w.state == 'up' ? 'ok' : 'err', _('Bridge Mode'),
+				w ? _('PON_0 to LAN1%s').format(+w.vid ? ', VLAN ' + w.vid : '') : _('No WAN connection PON_0.'));
+		else if (w)
 			this.put(R.wan, 'ok', w.ip4 || w.ip6, '%s%s'.format(nc.wanMode(w), w.vid ? ', VLAN ' + w.vid : ''));
 		else
 			this.put(R.wan, wans.length ? 'err' : null, _('No connection'), wans.length ? '' : _('No WAN connection in the stock configuration.'));
@@ -386,7 +390,7 @@ var card = {
 		this.art.setAttribute('data-tx', (hasRx && hasTx) ? '1' : '0');
 		this.led('PON', los ? null : (o5 ? 'ok' : 'warn'));
 		this.led('LOS', los ? 'err' : null);
-		this.led('WAN', w ? 'ok' : null);
+		this.led('WAN', w && (!bridge || w.state == 'up') ? 'ok' : null);
 
 		/* footer and details */
 		this.sn.textContent = st.sn ? _('GPON SN %s').format(st.sn) : '';
@@ -536,7 +540,8 @@ return baseclass.extend({
 				nc.netDevices(),
 				boardP,
 				relP,
-				L.resolveDefault(nc.callCpuStatus(), {})
+				L.resolveDefault(nc.callCpuStatus(), {}),
+				nc.bridgeMode()
 			]);
 		});
 	},
@@ -558,7 +563,7 @@ return baseclass.extend({
 
 			if (!card.wrap)
 				card.build(data[4] || {}, data[5] || {});
-			card.update(st, data[2] || [], data[3] || {}, data[6] || {});
+			card.update(st, data[2] || [], data[3] || {}, data[6] || {}, !!data[7]);
 			active = card;
 			title = _('Fibre (GPON)');
 		}

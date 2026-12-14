@@ -12,6 +12,7 @@
 . /usr/lib/nijika/pon.sh
 . /usr/lib/nijika/fw.sh
 . /usr/lib/nijika/apply.sh
+. /usr/lib/nijika/bridge.sh
 
 CMD="$1"
 [ $# -gt 0 ] && shift
@@ -670,6 +671,35 @@ nijika_doh() {
 }
 
 # LLDP and MikroTik MNDP out of the LAN ports (nijika-announce)
+# ------------------------------------------------------- device role ----
+
+# Device role (Quick Setup > Device Role): Router or Bridge Mode
+# (/usr/lib/nijika/bridge.sh). Mesh Node is set on Quick Setup or
+# Network > Wireless > EasyMesh.
+nijika_role() {
+	need_vendor
+	case "$1" in
+		bridge|router)
+			if [ "$1" = bridge ]; then bridge_enable; else bridge_disable; fi
+			local rc=$?
+			mib_commit
+			apply_run $BR_AREAS
+			/usr/libexec/rtk/bridge-isolate
+			bridge_services
+			[ $rc = 0 ] || die "$BR_ERR"
+			;;
+		'') ;;
+		*) echo "usage: nijika role [router|bridge]"; return 1 ;;
+	esac
+	if bridge_on; then
+		echo "Device role: Bridge Mode (PON_0 bridged to LAN1, WiFi off)"
+	elif [ "$(mib_get MAP_CONTROLLER)" = 2 ]; then
+		echo "Device role: Mesh Node (EasyMesh agent)"
+	else
+		echo "Device role: Router"
+	fi
+}
+
 nijika_announce() {
 	local changed=1
 	case "$1" in
@@ -797,6 +827,10 @@ System
                                   https://b.hitoha.moe/dns-query), mode
                                   parallel (default), load_balance or
                                   fastest_addr
+  role [router|bridge]            Device role: status, or set it. bridge:
+                                  PON_0 bridged to LAN1, WiFi and LAN IPv6
+                                  off, no Internet for this device; router:
+                                  the settings before Bridge Mode again
   announce [on|off|lldp on|off|mndp on|off|once]
                                   LLDP and MikroTik MNDP neighbor
                                   announcements out of the LAN ports
@@ -841,6 +875,7 @@ case "$CMD" in
 	uci) nijika_uci "$@" ;;
 	apply) nijika_apply "$@" ;;
 	doh) nijika_doh "$@" ;;
+	role) nijika_role "$@" ;;
 	announce) nijika_announce "$@" ;;
 	cpu) nijika_cpu "$@" ;;
 	reset) nijika_reset "$@" ;;

@@ -14,8 +14,11 @@
 config_load nijika
 config_get_bool en doh enabled 1
 config_get port doh stock_port 5054
-# without dnsproxy nothing would answer on port 53
+config_get_bool br bridge enabled 0
+# without dnsproxy nothing would answer on port 53; Bridge Mode: no
+# dnsproxy (nijika-doh)
 [ -x /usr/bin/dnsproxy ] || en=0
+[ "$br" = 1 ] && en=0
 [ "$1" = off ] && en=0
 
 dir=/rtk/var/nijika

@@ -15,4 +15,5 @@ rm -f /tmp/luci-indexcache.*.json
 /usr/libexec/rtk/easymesh-pin
 /usr/libexec/rtk/wifi-country
 /usr/libexec/rtk/spi-firewall | logger -t rtk-firewall
+/usr/libexec/rtk/bridge-isolate
 exec /usr/libexec/rtk/lan-mgmt

@@ -1,0 +1,91 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+
+# Bridge Mode (nijika.bridge.enabled, /usr/lib/nijika/bridge.sh): keep the
+# bridged Internet connection PON_0 on LAN1 only. Idempotent; run after
+# vendor boot, after rtk-apply changes a WAN connection, on a nijika
+# reload and every minute by nijika-housekeep.
+#
+# The stock port mapping puts every LAN port and SSID that no connection
+# binds into the group of the Internet connection: with PON_0 bound to
+# LAN1, LAN2-LAN4 and the SSIDs would still reach the bridged connection,
+# and the router on LAN1 would reach the LAN of this device (its DHCP
+# server). The stock ebtables chains are rebuilt on WAN changes, so the
+# rules live in chains of their own, jumped to first:
+#   NIJIKA_BR_FWD  frames between LAN1 and PON_0 pass on to the stock
+#                  rules, any other frame from or to either is dropped
+#   NIJIKA_BR_IN   nothing from LAN1 reaches this device
+#   NIJIKA_BR_OUT  nothing of this device goes out of LAN1
+# Out of Bridge Mode the chains and their jumps are removed.
+
+. /lib/functions.sh
+. /usr/lib/nijika/common.sh
+. /usr/lib/nijika/bridge.sh
+
+ebt() { /usr/libexec/rtk/run /bin/ebtables "$@" 2>/dev/null; }
+
+# jump CHAIN BUILTIN: CHAIN as the first rule of BUILTIN, once
+jump() {
+	ebt -L "$2" | sed -n '4p' | grep -qx -- "-j $1" && return 0
+	while ebt -D "$2" -j "$1"; do :; done
+	ebt -I "$2" 1 -j "$1"
+}
+
+unjump() {
+	while ebt -D "$2" -j "$1"; do :; done
+	ebt -F "$1"
+	ebt -X "$1"
+}
+
+off() {
+	unjump NIJIKA_BR_FWD FORWARD
+	unjump NIJIKA_BR_IN INPUT
+	unjump NIJIKA_BR_OUT OUTPUT
+}
+
+vendor_up || exit 0
+if ! bridge_on; then
+	ebt -L NIJIKA_BR_FWD >/dev/null && off
+	exit 0
+fi
+
+# LAN1 as the stock stack names its bridge port (eth0.2 -> eth0.2.0)
+lan=
+for p in $NIJIKA_LAN_PORTS; do
+	[ "${p#*=}" = LAN1 ] && lan=${p%%=*}
+done
+port=
+for p in /sys/class/net/br0/brif/*; do
+	p=${p##*/}
+	case "$p" in "$lan"|"$lan".*) port=$p; break ;; esac
+done
+ifi=$(mib_get "ATM_VC_TBL.$BRIDGE_WAN.ifIndex")
+case "$ifi" in ''|*[!0-9]*) ifi= ;; esac
+if [ -z "$lan" ] || [ -z "$port" ] || [ -z "$ifi" ]; then
+	logger -t nijika "Bridge Mode: LAN1 (${lan:-not in the device profile}) or PON_0 not found, isolation not set"
+	exit 1
+fi
+wan=nas0_$((ifi & 255))
+
+for c in NIJIKA_BR_FWD NIJIKA_BR_IN NIJIKA_BR_OUT; do
+	ebt -L "$c" >/dev/null || ebt -N "$c"
+done
+want=$(printf '%s\n' \
+	"-i $port -o $wan -j RETURN" "-i $wan -o $port -j RETURN" \
+	"-i $wan -j DROP" "-o $wan -j DROP" "-i $port -j DROP" "-o $port -j DROP")
+# rewrite the chain only when its rules differ (a port or VC change)
+if [ "$(ebt -L NIJIKA_BR_FWD | sed '1,3d' | sed 's/ *$//')" != "$want" ]; then
+	ebt -F NIJIKA_BR_FWD
+	printf '%s\n' "$want" | while read -r r; do
+		# shellcheck disable=SC2086
+		ebt -A NIJIKA_BR_FWD $r
+	done
+	ebt -F NIJIKA_BR_IN
+	ebt -A NIJIKA_BR_IN -i "$port" -j DROP
+	ebt -F NIJIKA_BR_OUT
+	ebt -A NIJIKA_BR_OUT -o "$port" -j DROP
+fi
+jump NIJIKA_BR_FWD FORWARD
+jump NIJIKA_BR_IN INPUT
+jump NIJIKA_BR_OUT OUTPUT
+exit 0

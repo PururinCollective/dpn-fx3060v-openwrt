@@ -4,7 +4,8 @@
 # Dynamic DNS (LuCI: Services > DDNS): /usr/libexec/nijika/ddns keeps the
 # nijika.ddns_host entries on the router's public IPv4 address. Runs when
 # nijika.ddns.enabled is on and an entry is enabled; a settings change
-# restarts it (changed entries are updated at once).
+# restarts it (changed entries are updated at once). Not started in Bridge
+# Mode (nijika.bridge.enabled): the public address is the router's on LAN1.
 
 START=96
 USE_PROCD=1
@@ -17,9 +18,11 @@ ddns_host_on() {
 }
 
 start_service() {
-	local en
+	local en br
 	config_load nijika
 	config_get_bool en ddns enabled 1
+	config_get_bool br bridge enabled 0
+	[ "$br" = 1 ] && return 0
 	DDNS_HOSTS=0
 	config_foreach ddns_host_on ddns_host
 	[ "$en" = 1 ] && [ "$DDNS_HOSTS" = 1 ] || return 0

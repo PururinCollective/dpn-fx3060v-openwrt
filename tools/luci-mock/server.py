@@ -15,7 +15,7 @@ Views: /cgi-bin/luci/admin/status/overview and the paths of the menu.d files;
 /cgi-bin/luci/admin/nijika/<status|quicksetup|omci|identity|mib|firmware|settings>
 Login page: /cgi-bin/luci/login (?error: failed login, ?notice: the notice of a
 build from a fork or a copy). MOCK_MESH=wifi or wired starts as a mesh node
-(EasyMesh agent) with that backhaul. LUCI_THEME=footstrap (default) or bootstrap picks
+(EasyMesh agent) with that backhaul; MOCK_BRIDGE=1 starts in Bridge Mode. LUCI_THEME=footstrap (default) or bootstrap picks
 the page chrome. Footstrap pages are its real templates, without the ucode: the
 statements are left out, a table below answers the conditions and values.
 package/*/htdocs is served over the built www, so theme and view edits show up
@@ -170,10 +170,14 @@ def nijika_call(method, args):
             return {'error': 'the PIN has 4 or 8 digits'}
         return {'ok': True}
     if method == 'wan_status':
+        pon0 = {'index': 0, 'name': 'PON_0', 'ifname': 'ppp0', 'ifIndex': '65536', 'ChannelMode': '2', 'ChannelAddrType': '0',
+                'applicationtype': '2', 'vid': '500', 'default_route': True, 'ip4': '203.0.113.7', 'prefix4': '32',
+                'gw4': '198.51.100.1', 'ip6': '2001:db8:1::7/64', 'state': 'up'}
+        if bridge_on():
+            pon0.update({'ifname': 'nas0_0', 'ifIndex': '130816', 'ChannelMode': '0', 'default_route': False,
+                         'ip4': '', 'prefix4': '', 'gw4': '', 'ip6': ''})
         return {'wans': [
-            {'index': 0, 'name': 'PON_0', 'ifname': 'ppp0', 'ifIndex': '65536', 'ChannelMode': '2', 'ChannelAddrType': '0',
-             'applicationtype': '2', 'vid': '500', 'default_route': True, 'ip4': '203.0.113.7', 'prefix4': '32',
-             'gw4': '198.51.100.1', 'ip6': '2001:db8:1::7/64', 'state': 'up'},
+            pon0,
             {'index': 1, 'name': 'PON_2', 'ifname': 'nas0_2', 'ifIndex': '130818', 'ChannelMode': '1', 'ChannelAddrType': '1',
              'applicationtype': '8', 'vid': '400', 'default_route': False, 'ip4': '10.198.82.51', 'prefix4': '22',
              'gw4': '10.198.80.1', 'ip6': '', 'state': 'up'},
@@ -257,7 +261,19 @@ def nijika_call(method, args):
     if method == 'easymesh_get':
         return {'role': UCI['rtk']['mib'].get('_role', 'controller'), 'pinned': UCI['rtk']['mib'].get('_role', 'controller'), 'name': UCI['rtk']['mib'].get('MAP_DEVICE_NAME', ''),
                 'backhaul': UCI['rtk']['mib'].get('_backhaul', '0'), 'running': []}
+    if method == 'bridge_get':
+        return {'enabled': bridge_on(), 'wan': 0, 'port': 'LAN1', 'vid': '500'}
+    if method == 'bridge_set':
+        # as rpcd: not from the EasyMesh agent role; the role is kept in
+        # nijika.bridge.enabled
+        if args.get('enabled') and UCI['rtk']['mib'].get('_role') == 'agent':
+            return {'error': 'the EasyMesh agent role (Mesh Node) is set: set the Router role first'}
+        UCI['nijika'].setdefault('bridge', {'.type': 'bridge', '.name': 'bridge', '.anonymous': False})
+        UCI['nijika']['bridge']['enabled'] = '1' if args.get('enabled') else '0'
+        return {'ok': True, 'applied': ['wanmode:0', 'wan:0', 'wan:1', 'ipv6lan', 'wlan'], 'reboot_required': False}
     if method == 'easymesh_set':
+        if args.get('role') == 'agent' and bridge_on():
+            return {'error': 'Bridge Mode is set: set the Router role first'}
         # as rpcd: an agent's LAN is a DHCP client (DHCP_MODE 3); from agent
         # to another role the DHCP server comes back (DHCP_MODE 2)
         mib = UCI['rtk']['mib']
@@ -288,6 +304,10 @@ def nijika_call(method, args):
     if method in ('mib_set',):
         return {'ok': len(args.get('values', [])), 'failed': [], 'applied': ['wlan'], 'reboot_required': False}
     return {'ok': True, 'message': 'mock: %s %s' % (method, json.dumps(args))}
+
+
+def bridge_on():
+    return UCI['nijika'].get('bridge', {}).get('enabled') == '1'
 
 
 UCI = {'nijika': {
@@ -419,6 +439,8 @@ def rtk_uci():
 
 
 UCI['rtk'] = rtk_uci()
+if os.environ.get('MOCK_BRIDGE') == '1':
+    UCI['nijika']['bridge'] = {'.type': 'bridge', '.name': 'bridge', '.anonymous': False, 'enabled': '1'}
 if os.environ.get('MOCK_MESH') in ('wifi', 'wired'):
     UCI['rtk']['mib'].update({'_role': 'agent', 'DHCP_MODE': '3'})
     UCI['nijika']['vendor']['easymesh'] = 'agent'

@@ -63,6 +63,7 @@ queue, no initialisation needed.
 | `firewall` | `restart_IPFilter_DMZ_MACFilter()` |
 | `lan` | `restart_lanip()`, `restart_dhcp()` |
 | `dhcp` | formmacBase after its chain writes: `restart_dhcp()` |
+| `ipv6-lan` | formRadvdSetup after its `Commit()`: `restartRadvd()`, `restart_IPV6Filter()`, `restart_default_dhcpv6_server()` (formDhcpv6 calls the last one only; SDK `form_src_generic/fmradvd.c`, `fmdhcpv6.c`) |
 | `wan-down <n>` | `deleteConnection(CONFIGONE, &ATM_VC_TBL[n])` |
 | `wan-up <n>` | `restartWAN(CONFIGONE, &ATM_VC_TBL[n])`, `reSync_reStartVoIP()` |
 | `wan-mode <n>` | the connection mode of record n changed (stock formEth, edit): `resolveServiceDependency(n)` while the record has its old interface index, a PPP unit for PPPoE (lowest free, the old one if still free) or none (`0xff`), then `rtk_layer2bridging_update_wan_interface_mib_table(2, old, new)`, `updatePortForwarding(old, new)`, `updateRoutingTable(old, new)`, `rtk_tr181_update_wan_interface_entry_list(2, &old, &new)`, `mib_chain_update`, `Commit()`. Unlike the stock form the VC slot (and the name `PON_<n>`, the MAC) stays. Needs the V1.1.2 record layout (0x3c4 bytes, `cmode` at 0x15). |
@@ -118,6 +119,7 @@ set`, `isp`, `ploam`, `loid`) use it.
 | `ENABLE_QOS`, `QOS_POLICY`, `TOTAL_BANDWIDTH`, `TOTAL_BANDWIDTH_LIMIT`, `ENABLE_DSCP_MARK`, `ENABLE_1P`, their `DOWNSTREAM` twins, the `IP_QOS_*` tables | `qos` | `qos-stop` | `qos` |
 | `LAN_IP_ADDR`, `LAN_SUBNET`, `LAN_*2`, `LAN_DHCP*`, `DHCP_MODE`, `DHCPS_*` | `lan` | | `lan` |
 | `MAC_BASE_DHCP_TBL` (left out when a `lan` key changes too: `lan` restarts the DHCP server) | `dhcp` | | `dhcp` |
+| `V6_RADVD_*`, `DHCPV6_MODE`, `DHCPV6S_*` (LAN RA and DHCPv6 server) | `ipv6lan` | | `ipv6-lan` |
 | `UPNP`, `UPNP_EXT_ITF` | `upnp` | | `upnp` |
 | `WLAN_*`, `WLAN1_*`, `WSC_*`, `SSID` | `wlan` | | `wlan` |
 | `LOID`, `LOID_PASSWD` | `loid` | | `omcicli set loid`, then `gpon-omci` last |

@@ -21,6 +21,7 @@ nijika upgrade [--commit] <fw.bin>    write firmware to the other bank
 nijika mib get|set|def|all|chain      stock configuration database
 nijika boa [hidden|lan]               stock D-Link GUI on :8080: router-only or LAN
 nijika doh [on|off|url|add|del <upstream>|mode <mode>]   Secure DNS status / switch / upstreams / upstream mode
+nijika role [router|bridge]           Device role status / Bridge Mode (PON_0 bridged to LAN1) / back to Router
 nijika announce [on|off|lldp on|off|mndp on|off|once]   LLDP / MNDP neighbor announcements
 nijika cpu [<MHz>|default]            CPU clock status / set it (400-1200 MHz)
 nijika uci [sync|diff]                /etc/config/rtk against the stock flash
@@ -63,6 +64,8 @@ nijika banner | version | rtk [cmd]
 | `ddns.ip_url` | `http://ip1.dynupdate.no-ip.com/`, `https://api.ipify.org/`, `https://ipv4.icanhazip.com/` | where the public address is asked when the WAN's is not public (CGNAT, private, reserved) |
 | `ddns.check_interval` | `600` | seconds between those lookups (the WAN itself is checked every minute) |
 | `ddns.force_interval` | `86400` | an unchanged address is sent again after this many seconds |
+| `bridge.enabled` | not set | Bridge Mode (Quick Setup > Device Role, `nijika role bridge`): set by the role change, not by hand. Secure DNS, DDNS and WireGuard do not start while it is `1` |
+| `bridge.router` | not set | list of `KEY=VALUE`: the stock configuration values from before Bridge Mode, written back by the Router role |
 | `wireguard.enabled` | `0` | WireGuard interface `wg0` (Services > WireGuard); peers in `wireguard_peer` sections |
 | `wireguard.listen_port` | `51820` | UDP port, opened in the stock firewall (IPv4 and IPv6) |
 | `wireguard.address` | `10.7.0.1/24` | the router's tunnel address(es) and subnet |

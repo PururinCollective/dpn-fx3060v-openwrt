@@ -26,6 +26,8 @@
 #   lan       LAN address, DHCP server    formTcpipLanSetup, formDhcpd
 #   dhcp      DHCP static leases          formmacBase (left out with lan,
 #             (MAC_BASE_DHCP_TBL)         which restarts the DHCP server too)
+#   ipv6lan   LAN RA and DHCPv6 server    formRadvdSetup, formDhcpv6
+#             (V6_RADVD_*, DHCPV6_MODE, DHCPV6S_*)
 #   snooping  IGMP/MLD snooping (MP_MODE) formTcpipLanSetup
 #   wlanblock LAN <-> WiFi blocking       formTcpipLanSetup
 #   upnp      UPnP daemon, its WAN        formUpnp
@@ -47,6 +49,13 @@ rtk_apply() {
 	logger -t rtk-apply "$1${2:+ ...}"
 	[ "$1" = lan ] && lan_dhcpc_stop
 	rtk /bin/rtk-apply "$@" >/dev/null 2>&1
+	local rc=$?
+	# a WAN change rebuilds the stock ebtables chains: the Bridge Mode
+	# rules again at once (see /usr/libexec/rtk/bridge-isolate)
+	case "$1" in
+		wan*) [ -x /usr/libexec/rtk/bridge-isolate ] && /usr/libexec/rtk/bridge-isolate ;;
+	esac
+	return $rc
 }
 
 # The LAN DHCP client (DHCP_MODE 3, the EasyMesh agent role) runs on br0
@@ -97,6 +106,8 @@ apply_area() {
 			echo lan ;;
 		MAC_BASE_DHCP_TBL*)
 			echo dhcp ;;
+		V6_RADVD_*|DHCPV6_MODE|DHCPV6S_*)
+			echo ipv6lan ;;
 		WLAN_*|WLAN1_*|WSC_*|SSID|CHANNEL|AUTO_CHANNEL*|HIDDEN_SSID|BEACON_INTERVAL|DTIM_PERIOD|WIFI_STA_CONTROL|MAP_*)
 			echo wlan ;;
 		LOID|LOID_PASSWD)
@@ -117,7 +128,7 @@ apply_areas() {
 		{ seen[$0] = 1 }
 		END {
 			if ("lan" in seen) delete seen["dhcp"]
-			n = split("firewall portfw qos lan dhcp snooping wlanblock upnp wlan loid ploam omci voip reboot", order, " ")
+			n = split("firewall portfw qos lan dhcp ipv6lan snooping wlanblock upnp wlan loid ploam omci voip reboot", order, " ")
 			for (a in seen) if (a ~ /^wanmode:/) out = out " " a
 			for (a in seen) if (a ~ /^wan:/) out = out " " a
 			for (a in seen) if (a ~ /^port:/) out = out " " a
@@ -162,6 +173,7 @@ apply_run() {
 			snooping) rtk_apply snooping ;;
 			wlanblock) rtk_apply wlan-block ;;
 			firewall|portfw|qos|lan|dhcp|upnp|wlan|voip) rtk_apply "$a" ;;
+			ipv6lan) rtk_apply ipv6-lan ;;
 			loid)
 				loid=$(mib_get LOID) pw=$(mib_get LOID_PASSWD)
 				logger -t rtk-apply "omcicli set loid"
