@@ -13,9 +13,10 @@
  * /usr/lib/nijika/halfbridge.sh, /usr/libexec/nijika/halfbridge). The role
  * itself is set on Quick Setup > Device Role. Settings: the routed subnet
  * of the ISP (nijika.halfbridge.subnet: every address of it goes to LAN1,
- * with static leases) and the DHCP lease time (nijika.halfbridge.lease_time).
- * The DHCP lease table shows the leases of LAN1; Clear Static Leases lets
- * new routers take the addresses.
+ * with static leases), the DHCP lease time (nijika.halfbridge.lease_time) and
+ * IPv6 prefix delegation (nijika.halfbridge.ipv6). The DHCP lease table and
+ * the DHCPv6 prefix delegation table show the leases of LAN1; Clear Static
+ * Leases lets new routers take the addresses and prefixes.
  */
 
 var LEASE_TIMES = [ [ '300', _('5 minutes') ], [ '600', _('10 minutes') ],
@@ -64,7 +65,8 @@ return view.extend({
 
 		this.st = st || {};
 		this.data = {
-			hb: { routed: sub ? '1' : '0', subnet: sub, lease_time: String(st.lease_time || 300) }
+			hb: { routed: sub ? '1' : '0', subnet: sub, lease_time: String(st.lease_time || 300),
+				ipv6: st.ipv6 === false ? '0' : '1' }
 		};
 
 		m = new form.JSONMap(this.data, _('PPPoE Half-Bridge Configuration'),
@@ -89,8 +91,13 @@ return view.extend({
 			_('The time a router on LAN1 keeps its address. When a router is replaced (new MAC address), the new router receives the address after the lease of the old router expires. With a lease time longer than 10 minutes, click Clear Static Leases or reboot the device after a router is replaced.'));
 		LEASE_TIMES.forEach(function(t) { o.value(t[0], t[1]); });
 
+		o = s.option(form.Flag, 'ipv6', _('IPv6 Prefix Delegation'),
+			_('This option gives the IPv6 prefix that the ISP delegates to the PPPoE connection to the router on LAN1 by DHCPv6 prefix delegation, with router advertisements from the gateway fe80::1. With a routed subnet, each router receives a part of the prefix. A router that requests an address receives one of its own prefix.'));
+		o.rmempty = false;
+
 		this.statusBox = E('div', {});
 		this.leaseTable = E('table', { 'class': 'table' });
+		this.lease6Table = E('table', { 'class': 'table' });
 		this.update(this.st);
 
 		/* the status and the lease table around the settings, again after
@@ -110,7 +117,12 @@ return view.extend({
 				node.appendChild(E('div', { 'class': 'cbi-section' }, [
 					E('h3', {}, _('DHCP Lease Table')),
 					E('p', {}, _('This table shows the routers on LAN1 and the addresses they received.')),
-					self.leaseTable,
+					self.leaseTable
+				]));
+				node.appendChild(E('div', { 'class': 'cbi-section' }, [
+					E('h3', {}, _('DHCPv6 Prefix Delegation Table')),
+					E('p', {}, _('This table shows the routers on LAN1 and the IPv6 prefixes they received.')),
+					self.lease6Table,
 					E('div', { 'class': 'right' }, [
 						E('button', {
 							'class': 'cbi-button cbi-button-action',
@@ -133,7 +145,7 @@ return view.extend({
 	},
 
 	update: function(st) {
-		var rows = [], sub;
+		var rows = [], sub, v6;
 
 		if (st.subnet)
 			sub = _('%s (in use)').format(st.subnet);
@@ -143,6 +155,12 @@ return view.extend({
 			sub = _('None (the PPPoE address only)');
 		if (st.subnet_warning)
 			sub += ' - ' + st.subnet_warning;
+		if (st.ipv6 === false)
+			v6 = _('Off');
+		else if (st.ipv6_prefix)
+			v6 = _('%s from the ISP, /%d to each router, gateway %s').format(st.ipv6_prefix, st.ipv6_length, st.ipv6_gateway || 'fe80::1');
+		else
+			v6 = _('None (no delegated prefix from the ISP)');
 
 		[
 			[ _('State'), stateText(st) ],
@@ -152,7 +170,9 @@ return view.extend({
 			[ _('Management Address'), _('%s from LAN1, %s from LAN2-LAN4').format(st.address || '192.0.2.1', st.lan_address || '-') ],
 			[ _('Routed Subnet'), sub ],
 			[ _('Addresses for LAN1'), (st.pool || []).join(', ') || '-' ],
-			[ _('DHCP Server'), st.dhcp_running ? _('Running') : _('Stopped') ]
+			[ _('DHCP Server'), st.dhcp_running ? _('Running') : _('Stopped') ],
+			[ _('IPv6 Prefix'), v6 ],
+			[ _('DHCPv6 Server'), st.ipv6 === false ? '-' : (st.dhcp6_running ? _('Running') : _('Stopped')) ]
 		].forEach(function(r) {
 			rows.push(E('tr', { 'class': 'tr' }, [
 				E('td', { 'class': 'td left', 'width': '33%' }, r[0]),
@@ -187,6 +207,28 @@ return view.extend({
 				E('td', { 'class': 'td', 'colspan': 5 }, E('em', {}, _('No router on LAN1 has an address.')))
 			]));
 		L.dom.content(this.leaseTable, rows);
+
+		rows = [ E('tr', { 'class': 'tr table-titles' }, [
+			E('th', { 'class': 'th' }, _('Prefix')),
+			E('th', { 'class': 'th' }, _('Link-Local Address')),
+			E('th', { 'class': 'th' }, _('DUID')),
+			E('th', { 'class': 'th' }, _('Expires')),
+			E('th', { 'class': 'th' }, _('Static'))
+		]) ];
+		(st.leases6 || []).forEach(function(l) {
+			rows.push(E('tr', { 'class': 'tr' }, [
+				E('td', { 'class': 'td' }, l.prefix),
+				E('td', { 'class': 'td' }, l.link_local || '-'),
+				E('td', { 'class': 'td' }, l.duid || '-'),
+				E('td', { 'class': 'td' }, +l.expires > 0 ? '%t'.format(+l.expires) : '-'),
+				E('td', { 'class': 'td' }, l.static ? _('Yes') : _('No'))
+			]));
+		});
+		if (rows.length == 1)
+			rows.push(E('tr', { 'class': 'tr placeholder' }, [
+				E('td', { 'class': 'td', 'colspan': 5 }, E('em', {}, _('No router on LAN1 has a prefix.')))
+			]));
+		L.dom.content(this.lease6Table, rows);
 	},
 
 	handleRefresh: function() {
@@ -199,7 +241,7 @@ return view.extend({
 	},
 
 	handleClear: function() {
-		if (!confirm(_('The static leases and leases of LAN1 are cleared, and LAN1 goes down and up: the routers on LAN1 ask for an address again and may receive another one. Continue?')))
+		if (!confirm(_('The static leases and leases of LAN1 (IPv4 and IPv6) are cleared, and LAN1 goes down and up: the routers on LAN1 ask for an address and a prefix again and may receive others. Continue?')))
 			return Promise.resolve();
 		return nc.callHalfbridgeClear().then(L.bind(function(res) {
 			if (res && res.error)
@@ -216,10 +258,11 @@ return view.extend({
 		return m.save().then(function() {
 			var routed = m.data.get('json', 'hb', 'routed') == '1',
 			    subnet = routed ? (m.data.get('json', 'hb', 'subnet') || '') : '',
-			    lt = +(m.data.get('json', 'hb', 'lease_time') || 300);
+			    lt = +(m.data.get('json', 'hb', 'lease_time') || 300),
+			    v6 = m.data.get('json', 'hb', 'ipv6') != '0';
 			if (routed && subnetCheck(subnet) !== true)
 				throw new Error(subnetCheck(subnet));
-			return nc.callHalfbridgeSet(undefined, subnet, lt);
+			return nc.callHalfbridgeSet(undefined, subnet, lt, v6);
 		}).then(L.bind(function(res) {
 			if (res && res.error)
 				throw new Error(res.error);

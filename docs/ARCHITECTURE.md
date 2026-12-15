@@ -453,7 +453,13 @@ ruleset has no NAT for it.
 * PPPoE up: `spppd` puts the PPPoE address on `ppp<n>`. The service adds
   `192.0.2.1 peer <ISP gateway>` first, then removes the PPPoE address: the
   routes through `ppp<n>` stay (the last address of an interface takes its
-  routes with it), and the address is free for LAN1. LAN1 (the bridge port
+  routes with it), and the address is free for LAN1. With the same peer,
+  192.0.2.1 is a secondary address of the PPPoE address: `promote_secondaries`
+  on `ppp<n>` keeps it when the primary goes. The stock stack then routes
+  by source `from 192.0.2.1` to the table of `ppp<n>`, and its port
+  mapping marks do the same; `ip rule ... to <address|subnet> lookup main
+  pref 27000` sends traffic to the addresses of LAN1 by the main table
+  ahead of these rules. LAN1 (the bridge port
   of `NIJIKA_LAN_PORTS`, `eth0.2.0` on the A1) leaves `br0` and gets
   `192.0.2.1/32`, proxy ARP, no ICMP redirects, routes for the PPPoE address
   and the routed subnet, and its switch port on (`diag rt_port set port 0
@@ -474,6 +480,30 @@ ruleset has no NAT for it.
   only packets with an address of LAN1 as source (BCP 38), clamps the TCP
   MSS towards `ppp<n>` and accepts everything else to and from LAN1 (no
   NAT, no SPI).
+* IPv6 (`nijika.halfbridge.ipv6`, default on): the stock DHCPv6 client
+  (`dhclient -6`) keeps asking for the delegated prefix on `ppp<n>`; the
+  service reads it from `/var/run/dhcpcV6.leases.<ppp>` (the last
+  `lease6` block: prefix, lifetimes, DNS servers). LAN1 gets IPv6 back on
+  (`disable_ipv6 0`; a port of `br0` has it off) and `fe80::1/64`.
+  `/usr/libexec/nijika/nbdhcp6d` sends the router advertisements (managed
+  and other configuration flags, MTU, RDNSS, no prefix information, router
+  lifetime 1800 s, 0 at stop) and answers DHCPv6 (SOLICIT with rapid
+  commit, REQUEST, RENEW, REBIND, RELEASE, INFORMATION-REQUEST): IA_PD with
+  the prefix, or with a routed subnet one part of it per address of LAN1
+  (static lease per DUID, `/tmp/nijika/halfbridge/pins6`, by the number of
+  the part, so a new prefix of the ISP keeps each router in its place; the
+  old prefix goes back with lifetime 0); IA_NA with the last but one
+  address of the delegated prefix. It runs
+  `ip -6 route replace <prefix> via <link-local of the router> dev <LAN1>`
+  for each lease and removes the routes at expiry, release and stop. The
+  lifetimes are the lease time, at most those of the ISP. No router
+  advertisement from the ISP on `ppp<n>` (no default route): the service
+  adds `default dev ppp<n>`. The stock stack routes IPv6 by source
+  (`from <prefix> lookup 512`) and by the port mapping marks to the table
+  of `ppp<n>`, which has no default route, then to `prohibit`;
+  `ip -6 rule ... to|from <prefix> lookup main pref 27000` comes first.
+  `NIJIKA_HB6_IN` accepts ICMPv6 and DHCPv6 from LAN1 and drops the rest;
+  `NIJIKA_HB6_FWD` is `NIJIKA_HB_FWD` with the prefix as source.
 * PPPoE down: `spppd` runs `/var/ppp/ifdown_<ppp>`, where the service has
   added one line that writes `/var/nijika/halfbridge.event` (the stock
   stack writes that script anew on a WAN change, the service adds the line
@@ -482,10 +512,12 @@ ruleset has no NAT for it.
 * Stop (Router role, a settings change): the PPPoE address goes back on
   `ppp<n>`, LAN1 back into `br0` with its switch port on, the rules and
   addresses are removed.
-* Not yet measured on a device: whether the FC flow engine offloads the
-  routed flows between `ppp<n>` without its PPPoE address and LAN1 outside
-  `br0`. Without the offload the CPU forwards 160-215 Mbit/s (see Traffic
-  control above).
+* Measured on a B1 (2026-12-15, LAN2 as the port of the test, a test
+  PPPoE server behind a GPON OLT stick): IPv4 253-320 Mbit/s and IPv6
+  476 Mbit/s downstream with the CPU 93-97 % idle and no softirq load, so
+  the FC flow engine offloads the routed flows between `ppp<n>` and the
+  port outside `br0`; the rate was the limit of the test path. Without the
+  offload the CPU forwards 160-215 Mbit/s (see Traffic control above).
 
 ## Firewall and services
 

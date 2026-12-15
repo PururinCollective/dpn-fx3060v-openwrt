@@ -30,8 +30,11 @@
 #   enabled     1: PPPoE Half-Bridge role
 #   subnet      routed subnet A.B.C.D/N (N 24-30), empty: the PPPoE address only
 #   lease_time  DHCP lease time in seconds: 300 (default), 600, 1800, 3600
-#   dns         DNS servers for LAN1 (list); empty: the DNS servers of the
-#               PPPoE connection
+#   dns         DNS servers for LAN1 (list, IPv4 and IPv6); empty: the DNS
+#               servers of the PPPoE connection and of its DHCPv6 lease
+#   ipv6        1 (default): the delegated IPv6 prefix of the PPPoE
+#               connection to the routers on LAN1 (router advertisements,
+#               DHCPv6 prefix delegation); 0: no IPv6 on LAN1
 #
 #   halfbridge_enable / halfbridge_disable   write the configuration; the
 #                                    caller commits and applies BR_AREAS,
@@ -48,6 +51,10 @@ HB_SERVICES="nijika-halfbridge nijika-doh nijika-ddns nijika-wireguard"
 
 hb_on() {
 	[ "$(uci -q get nijika.halfbridge.enabled)" = 1 ]
+}
+
+hb_ipv6_on() {
+	[ "$(uci -q get nijika.halfbridge.ipv6)" != 0 ]
 }
 
 # hb_lease_time -> the configured lease time, 300 when not one of the choices

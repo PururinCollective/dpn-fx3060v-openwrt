@@ -596,11 +596,12 @@ m_halfbridge_get() {
 # PPPoE Half-Bridge service.
 m_halfbridge_set() {
 	need_vendor
-	local en sub lt _t rc=0 changed=0 role=0
+	local en sub lt v6 _t rc=0 changed=0 role=0
 	json_load "$1"
 	json_get_var en enabled
 	json_get_var sub subnet
 	json_get_var lt lease_time
+	json_get_var v6 ipv6
 	uci set nijika.halfbridge=halfbridge
 	if [ -n "$sub" ]; then
 		hb_subnet_check "$sub" || err "$HB_SUBNET_ERR"
@@ -613,6 +614,10 @@ m_halfbridge_set() {
 		case " $HB_LEASE_TIMES " in *" $lt "*) ;; *) err "lease_time: 300, 600, 1800 or 3600" ;; esac
 		[ "$(hb_lease_time)" = "$lt" ] || { uci set nijika.halfbridge.lease_time="$lt"; changed=1; }
 	fi
+	case "$v6" in
+		1|true) hb_ipv6_on || { uci set nijika.halfbridge.ipv6=1; changed=1; } ;;
+		0|false) hb_ipv6_on && { uci set nijika.halfbridge.ipv6=0; changed=1; } ;;
+	esac
 	uci commit nijika
 	case "$en" in
 		1|true) hb_on || { halfbridge_enable || rc=1; role=1; } ;;
@@ -1462,7 +1467,7 @@ case "$1" in
 	"bridge_get": {},
 	"bridge_set": { "enabled": false },
 	"halfbridge_get": {},
-	"halfbridge_set": { "enabled": false, "subnet": "str", "lease_time": 0 },
+	"halfbridge_set": { "enabled": false, "subnet": "str", "lease_time": 0, "ipv6": false },
 	"halfbridge_clear": {},
 	"portfw_get": {},
 	"portfw_set": { "enable": false, "rules": [] },

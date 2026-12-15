@@ -1000,7 +1000,7 @@ EOF
 # of /usr/libexec/nijika/halfbridge, and nbdhcpd (DHCP server of LAN1) in a
 # network namespace when user namespaces are allowed.
 t_halfbridge() {
-	echo "halfbridge (PPPoE Half-Bridge: PPPoE address to LAN1, routed subnet, DHCP)"
+	echo "halfbridge (PPPoE Half-Bridge: PPPoE address to LAN1, routed subnet, DHCP, IPv6 prefix delegation)"
 	local D="$W/halfbridge" src="$TOP/package/nijika/src" st="$TOP/build/stage"
 	local HBX="$TOP/package/nijika/files/usr/libexec/nijika/halfbridge"
 	mkdir -p "$D"
@@ -1144,6 +1144,36 @@ EOF
 		'$D/rt' hook && head -n 1 '$D/rtk/var/ppp/ifdown_ppp0' | grep -qx '#!/bin/sh' &&
 		[ -x '$D/rtk/var/ppp/ifdown_ppp0' ]"
 
+	# the address swap on a real interface: 192.0.2.1 is a secondary address of
+	# the PPPoE address (same peer) and stays when the PPPoE address goes
+	if command -v ip >/dev/null && unshare -rnm true 2>/dev/null; then
+		{
+			echo "HB_ADDR=192.0.2.1 RULE_PREF=27000"
+			sed -n '/^hb_ip2int() {/,/^}/p' "$LIB/halfbridge.sh"
+			sed -n '/^sysctl_set() {/,/^}/p;/^ppp_read() {/,/^}/p;/^ppp_swap() {/,/^}/p' "$HBX"
+			sed -n '/^rule_set() {/,/^}/p;/^rule_del() {/,/^}/p;/^lan_routes() {/,/^}/p;/^lan_unroute() {/,/^}/p' "$HBX"
+		} > "$D/swap.sh"
+		unshare -rnm "$BB" sh -c "
+			mount -t sysfs sysfs /sys && ip link add ppp0 type dummy && ip link set ppp0 up &&
+			ip addr add 60.50.1.2 peer 10.0.0.1 dev ppp0 && ip route add default dev ppp0 &&
+			. '$D/swap.sh' && PPP=ppp0 && ppp_read && ppp_swap \"\$PUB\" \"\$PGW\"
+			ip -4 -o addr show dev ppp0 | awk '{print \$4, \$6}' > '$D/swap1'
+			ip -4 route show default > '$D/swap2'
+			ip link add lan1 type dummy && ip link set lan1 up &&
+			ip rule add from 192.0.2.1 lookup 512 pref 29000 && ip route add default dev ppp0 table 512 &&
+			PORT=lan1 WANIP=60.50.1.2 SUBNET=123.0.0.0/29 && lan_routes && lan_routes &&
+			{ ip rule show | grep '^27000:' > '$D/rule1'; } && ip route get 60.50.1.2 from 192.0.2.1 > '$D/rule2' &&
+			ip route get 123.0.0.5 from 192.0.2.1 >> '$D/rule2' && lan_unroute && { ip rule show | grep '^27000:' > '$D/rule3'; }" >/dev/null 2>&1
+		check "ppp: the PPPoE address replaced by 192.0.2.1 with the ISP gateway as peer, default route kept" sh -c "
+			[ \"\$(cat '$D/swap1')\" = '192.0.2.1 10.0.0.1/32' ] && grep -q 'default dev ppp0' '$D/swap2'"
+		check "rules: the addresses of LAN1 by the main table ahead of the stock source rule, once; removed again" sh -c "
+			[ \"\$(grep -c 'lookup main' '$D/rule1')\" = 2 ] && grep -q 'to 60.50.1.2 lookup main' '$D/rule1' &&
+			grep -q 'to 123.0.0.0/29 lookup main' '$D/rule1' && [ \"\$(grep -c 'dev lan1' '$D/rule2')\" = 2 ] &&
+			[ ! -s '$D/rule3' ]"
+	else
+		skp "ppp address swap" "no ip or user namespaces"
+	fi
+
 	check "services: Secure DNS, DDNS and WireGuard do not run in PPPoE Half-Bridge" sh -c "
 		grep -q 'hb halfbridge enabled' '$TOP/package/rtk-vendor/files/etc/init.d/nijika-doh' &&
 		grep -q 'hb halfbridge enabled' '$TOP/package/rtk-vendor/files/usr/libexec/rtk/doh-apply' &&
@@ -1229,6 +1259,198 @@ EOF
 	else
 		skp "DHCP exchange on veth ports" "no gcc, python3, ip or user namespaces"
 	fi
+	# IPv6: the delegated prefix in the lease file of the stock DHCPv6 client
+	# (the last lease6 block), the length per router, the DNS servers
+	mkdir -p "$D/rtk/var/run"
+	cat > "$D/rtk/var/run/dhcpcV6.leases.ppp0" <<'EOF'
+default-duid "\000\003\000\001@\206\313v~E";
+lease6 {
+  interface "ppp0";
+  ia-pd cb:76:7e:45 {
+    starts 1700000000;
+    renew 129600;
+    iaprefix 2001:db8:aa::/60 {
+      starts 1700000000;
+      preferred-life 233280;
+      max-life 259200;
+    }
+  }
+}
+lease6 {
+  interface "ppp0";
+  ia-pd cb:76:7e:45 {
+    starts 1800000000;
+    renew 1800;
+    iaprefix 2001:db8:bb00::/56 {
+      starts 1800000100;
+      preferred-life 3600;
+      max-life 7200;
+    }
+  }
+  option dhcp6.name-servers 2001:db8::53,2001:db8::54;
+}
+EOF
+	{
+		echo "RTK='$D/rtk' PPP=ppp0"
+		echo "uci() { [ \"\$3\" = nijika.halfbridge.dns ] && cat '$D/dns6' 2>/dev/null; }"
+		sed -n '/^v6_lease() {/,/^}/p;/^v6_dlen() {/,/^}/p;/^v6_dns() {/,/^}/p' "$HBX"
+	} > "$D/v6.sh"
+	check "IPv6: the prefix of the last lease of the stock DHCPv6 client, its lifetimes, its DNS servers" sh -c "
+		[ \"\$('$BB' sh -c \". '$D/v6.sh'; v6_lease\")\" = '2001:db8:bb00::/56 1800003700 1800007300 2001:db8::53,2001:db8::54' ]"
+	check "IPv6: the whole prefix to one router; with a routed subnet one part per address (at most 16, at most /64)" sh -c "
+		[ \"\$('$BB' sh -c \". '$D/v6.sh'; SUBNET= POOL=1.2.3.4; v6_dlen 56; SUBNET=x POOL='1 2 3 4 5'; v6_dlen 56;
+			POOL='1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18'; v6_dlen 60; v6_dlen 62; v6_dlen 64\" | tr '\n' ' ')\" = '56 59 64 64 64 ' ]"
+	echo '1.1.1.1 2001:db8::99 bad:dns:x' > "$D/dns6"
+	check "IPv6: DNS servers from the settings first, else from the lease" sh -c "
+		[ \"\$('$BB' sh -c \". '$D/v6.sh'; v6_dns 2001:db8::53,2001:db8::54\" | tr '\n' ' ')\" = '2001:db8::99 ' ] &&
+		rm -f '$D/dns6' &&
+		[ \"\$('$BB' sh -c \". '$D/v6.sh'; v6_dns 2001:db8::53,2001:db8::54; v6_dns -\" | tr '\n' ' ')\" = '2001:db8::53 2001:db8::54 ' ]"
+
+	# nbdhcp6d
+	if command -v gcc >/dev/null; then
+		gcc -std=gnu11 -O2 -Wall -Wextra -Werror -o "$W/nbdhcp6d" "$src/nbdhcp6d.c" 2>"$W/gcc6.err" &&
+			ok "nbdhcp6d compiles (-Wall -Wextra -Werror)" || bad "nbdhcp6d compiles" "$(cat "$W/gcc6.err")"
+	else
+		skp "nbdhcp6d" "no gcc"
+	fi
+	if [ -x "$W/nbdhcp6d" ] && [ -n "$PY" ] && command -v ip >/dev/null && unshare -rnm true 2>/dev/null; then
+		cat > "$D/dhcp6c.py" <<'EOF'
+# a DHCPv6 prefix delegation client: one line per exchange
+# dhcp6c.py <ifname> <DUID hex> solicit|rapid|renew <prefix/len>|release
+#   "ADVERTISE|REPLY T1=<s> T2=<s> <prefix/len> <preferred> <valid>[,...]|status=<n> ..." or TIMEOUT;
+#   solicit also asks for an address (IA_NA): "na=<address>|status=<n>"
+import random, socket, struct, sys
+ifc, duid, mode = sys.argv[1], bytes.fromhex(sys.argv[2]), sys.argv[3]
+idx = socket.if_nametoindex(ifc)
+s = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, ifc.encode())
+s.bind(('::', 546)); s.settimeout(1.5)
+def opt(c, d): return struct.pack('!HH', c, len(d)) + d
+def ia_pd(pfx=None):
+    d = struct.pack('!III', 1, 0, 0)
+    if pfx:
+        a, l = pfx.split('/')
+        d += opt(26, struct.pack('!IIB', 0, 0, int(l)) + socket.inet_pton(socket.AF_INET6, a))
+    return opt(25, d)
+def parse(b, o=4):
+    r = {}
+    while o + 4 <= len(b):
+        c, l = struct.unpack('!HH', b[o:o + 4]); r.setdefault(c, []).append(b[o + 4:o + 4 + l]); o += 4 + l
+    return r
+def send(t, opts):
+    xid = random.randrange(1 << 24).to_bytes(3, 'big')
+    s.sendto(bytes([t]) + xid + opt(1, duid) + opts, ('ff02::1:2', 547, 0, idx))
+    while True:
+        b, a = s.recvfrom(2000)
+        if b[1:4] == xid: return b[0], parse(b)
+def iapd(o):
+    if 25 not in o: return 'no-ia-pd', None
+    d = o[25][0]; t1, t2 = struct.unpack('!II', d[4:12]); sub = parse(d, 12); out = []
+    for p in sub.get(26, []):
+        pr, va, l = struct.unpack('!IIB', p[:9]); out.append('%s/%d %d %d' % (socket.inet_ntop(socket.AF_INET6, p[9:25]), l, pr, va))
+    for x in sub.get(13, []): out.append('status=%d' % struct.unpack('!H', x[:2]))
+    return 'T1=%d T2=%d %s' % (t1, t2, ','.join(out)), (out[0].split(' ')[0] if out and '/' in out[0] else None)
+name = {2: 'ADVERTISE', 7: 'REPLY'}
+try:
+    if mode == 'rapid':
+        t, o = send(1, opt(14, b'') + ia_pd())
+        print(name.get(t, t), iapd(o)[0], 'rapid' if 14 in o else '-')
+    elif mode == 'solicit':
+        t, o = send(1, ia_pd() + opt(3, struct.pack('!III', 9, 0, 0)))
+        txt, pfx = iapd(o)
+        na = '-'
+        if 3 in o:
+            sub = parse(o[3][0], 12)
+            na = socket.inet_ntop(socket.AF_INET6, sub[5][0][:16]) if 5 in sub else 'status=%d' % struct.unpack('!H', sub[13][0][:2])
+        print(name.get(t, t), txt, 'pref=%d' % o[7][0][0] if 7 in o else '-', 'na=%s' % na)
+        if pfx:
+            t, o = send(3, opt(2, o[2][0]) + ia_pd(pfx))
+            dns = socket.inet_ntop(socket.AF_INET6, o[23][0][:16]) if 23 in o else '-'
+            print(name.get(t, t), iapd(o)[0], dns)
+    elif mode == 'renew':
+        t, o = send(1, ia_pd(sys.argv[4]))
+        print(name.get(t, t), iapd(o)[0])
+    elif mode == 'release':
+        t, o = send(1, ia_pd()); pfx = iapd(o)[1]
+        t, o = send(8, opt(2, o[2][0]) + ia_pd(pfx))
+        print(name.get(t, t), 'status=%d' % struct.unpack('!H', o[13][0][:2]) if 13 in o else '-')
+except socket.timeout:
+    print('TIMEOUT')
+EOF
+		cat > "$D/rs.py" <<'EOF'
+# a router solicitation; the advertisement: "RA flags=<hex> lifetime=<s> mtu=<n> rdnss=<address> pio=<n> from=<address>"
+import socket, struct, sys
+ifc = sys.argv[1]; idx = socket.if_nametoindex(ifc)
+s = socket.socket(socket.AF_INET6, socket.SOCK_RAW, socket.IPPROTO_ICMPV6)
+s.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, ifc.encode())
+s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_MULTICAST_HOPS, 255)
+s.settimeout(5)
+s.sendto(bytes([133, 0, 0, 0, 0, 0, 0, 0]), ('ff02::2', 0, 0, idx))
+try:
+    while True:
+        b, a = s.recvfrom(2000)
+        if b[0] != 134: continue
+        o, mtu, rd, pio = 16, '-', '-', 0
+        while o + 2 <= len(b) and b[o + 1]:
+            t, l = b[o], b[o + 1] * 8
+            if t == 5: mtu = struct.unpack('!I', b[o + 4:o + 8])[0]
+            if t == 25: rd = socket.inet_ntop(socket.AF_INET6, b[o + 8:o + 24])
+            if t == 3: pio += 1
+            o += l
+        print('RA flags=%02x lifetime=%d mtu=%s rdnss=%s pio=%d from=%s' % (b[5], struct.unpack('!H', b[6:8])[0], mtu, rd, pio, a[0].split('%')[0]))
+        break
+except socket.timeout:
+    print('TIMEOUT')
+EOF
+		# lan1: this device, rtr: the routers on LAN1 (one namespace)
+		unshare -rnm sh -c "
+			mount -t sysfs sysfs /sys
+			ip link add lan1 type veth peer name rtr && ip link set lo up &&
+			for i in lan1 rtr all default; do echo 0 > /proc/sys/net/ipv6/conf/\$i/accept_dad; done
+			ip link set lan1 up && ip link set rtr up && ip addr add fe80::1/64 dev lan1 nodad && sleep 1
+			cd '$D'
+			'$W/nbdhcp6d' -i lan1 -s fe80::1 -p 2001:db8:100::/60 -t 300 -d 2001:db8::53 -m 1492 -l '$D/l6a' & P=\$!; sleep 0.5
+			'$PY' -I rs.py rtr > r1
+			'$PY' -I dhcp6c.py rtr 0003000102000000000a solicit > r2
+			ip -6 route show dev lan1 | grep via > r3
+			'$PY' -I dhcp6c.py rtr 0003000102000000000b solicit >> r2
+			'$PY' -I dhcp6c.py rtr 0003000102000000000a release >> r2
+			ip -6 route show dev lan1 | grep -c via >> r3
+			'$PY' -I dhcp6c.py rtr 0003000102000000000b rapid >> r2
+			kill \$P; wait \$P
+			ip -6 route show dev lan1 | grep -c via >> r3
+			'$W/nbdhcp6d' -i lan1 -s fe80::1 -p 2001:db8:100::/56 -L 58 -t 600 -l '$D/l6b' -k '$D/k6' -P & P=\$!; sleep 0.5
+			for m in 0a 0b 0a 0c 0d 0e; do '$PY' -I dhcp6c.py rtr 0003000102000000\${m}00 rapid >> q1; done
+			kill \$P; wait \$P
+			'$W/nbdhcp6d' -i lan1 -s fe80::1 -p 2001:db8:100::/56 -L 58 -t 600 -l '$D/l6b' -k '$D/k6' -P & P=\$!; sleep 0.5
+			ip -6 route show dev lan1 | grep -c via > q2
+			'$PY' -I dhcp6c.py rtr 00030001020000000e00 rapid >> q2
+			kill \$P; wait \$P
+			'$W/nbdhcp6d' -i lan1 -s fe80::1 -p 2001:db8:200::/56 -L 58 -t 600 -l '$D/l6b' -k '$D/k6' -P & P=\$!; sleep 0.5
+			'$PY' -I dhcp6c.py rtr 00030001020000000c00 renew 2001:db8:100:80::/58 > q3
+			kill \$P; wait \$P" >/dev/null 2>&1
+		check "RA: managed and other flags, router lifetime 1800, MTU, DNS, no prefix, from fe80::1" sh -c "
+			[ \"\$(cat '$D/r1')\" = 'RA flags=c0 lifetime=1800 mtu=1492 rdnss=2001:db8::53 pio=0 from=fe80::1' ]"
+		check "DHCPv6: the whole prefix to the router, an address of it (IA_NA), DNS; the route to its link-local address" sh -c "
+			[ \"\$(sed -n 1p '$D/r2')\" = 'ADVERTISE T1=150 T2=240 2001:db8:100::/60 300 300 pref=255 na=2001:db8:100:f:ffff:ffff:ffff:fffe' ] &&
+			[ \"\$(sed -n 2p '$D/r2')\" = 'REPLY T1=150 T2=240 2001:db8:100::/60 300 300 2001:db8::53' ] &&
+			grep -q '^2001:db8:100::/60 via fe80::' '$D/r3'"
+		check "DHCPv6: a second router waits (NoPrefixAvail, NoAddrsAvail); a release frees the prefix and its route" sh -c "
+			[ \"\$(sed -n 3p '$D/r2')\" = 'ADVERTISE T1=0 T2=0 status=6 pref=255 na=status=2' ] &&
+			[ \"\$(sed -n 4p '$D/r2')\" = 'REPLY status=0' ] && [ \"\$(sed -n 2p '$D/r3')\" = 0 ] &&
+			[ \"\$(sed -n 5p '$D/r2')\" = 'REPLY T1=150 T2=240 2001:db8:100::/60 300 300 rapid' ] &&
+			[ \"\$(sed -n 3p '$D/r3')\" = 0 ]"
+		check "DHCPv6 parts: each router its own /58, the same again, none when all are taken" sh -c "
+			[ \"\$(cut -d' ' -f4 '$D/q1' | tr '\n' ',')\" = '2001:db8:100::/58,2001:db8:100:40::/58,2001:db8:100::/58,2001:db8:100:80::/58,2001:db8:100:c0::/58,status=6,' ]"
+		check "DHCPv6 parts: a restart keeps the static leases and the routes" sh -c "
+			[ \"\$(sed -n 1p '$D/q2')\" = 4 ] && grep -q 'status=6' '$D/q2' &&
+			[ \"\$(tr '\n' ',' < '$D/k6')\" = '00030001020000000a00 0,00030001020000000b00 1,00030001020000000c00 2,00030001020000000d00 3,' ]"
+		check "DHCPv6 parts: a new prefix of the ISP, the same place in it; the old prefix with lifetime 0" sh -c "
+			[ \"\$(cat '$D/q3')\" = 'ADVERTISE T1=300 T2=480 2001:db8:200:80::/58 600 600,2001:db8:100:80::/58 0 0' ]"
+	else
+		skp "DHCPv6 exchange on veth ports" "no gcc, python3, ip or user namespaces"
+	fi
 	if [ -f "$st/usr/libexec/nijika/nbdhcpd" ]; then
 		check "stage: nbdhcpd static aarch64, service enabled" sh -c "
 			readelf -h '$st/usr/libexec/nijika/nbdhcpd' | grep -q AArch64 &&
@@ -1236,6 +1458,13 @@ EOF
 			[ -L '$st/etc/rc.d/S96nijika-halfbridge' ]"
 	else
 		skp "staged nbdhcpd" "not built (./build.sh)"
+	fi
+	if [ -f "$st/usr/libexec/nijika/nbdhcp6d" ]; then
+		check "stage: nbdhcp6d static aarch64" sh -c "
+			readelf -h '$st/usr/libexec/nijika/nbdhcp6d' | grep -q AArch64 &&
+			! readelf -l '$st/usr/libexec/nijika/nbdhcp6d' | grep -q INTERP"
+	else
+		skp "staged nbdhcp6d" "not built (./build.sh)"
 	fi
 }
 

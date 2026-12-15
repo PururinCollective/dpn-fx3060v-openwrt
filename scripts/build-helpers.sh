@@ -9,6 +9,8 @@
 #              side, static (musl)
 #   nbdhcpd    /usr/libexec/nijika: DHCP server of LAN1 for PPPoE
 #              Half-Bridge, OpenWrt side, static (musl)
+#   nbdhcp6d   /usr/libexec/nijika: RA and DHCPv6 prefix delegation of
+#              LAN1 for PPPoE Half-Bridge, OpenWrt side, static (musl)
 #
 #   scripts/build-helpers.sh <stage-root>     (called by assemble.sh)
 #
@@ -87,3 +89,14 @@ if [ ! -x "$bin" ] || [ "$0" -nt "$bin" ] || [ "$nsrc/nbdhcpd.c" -nt "$bin" ]; t
 	mv "$bin.tmp" "$bin"
 fi
 install -D -m 0755 "$bin" "$ROOT/usr/libexec/nijika/nbdhcpd"
+
+# nbdhcp6d: router advertisements and DHCPv6 prefix delegation of LAN1 for
+# PPPoE Half-Bridge (see the source)
+bin="$OUT/nbdhcp6d"
+if [ ! -x "$bin" ] || [ "$0" -nt "$bin" ] || [ "$nsrc/nbdhcp6d.c" -nt "$bin" ]; then
+	log "compiling nbdhcp6d"
+	$ZIG cc -target aarch64-linux-musl -static -Os -s -Wall -Werror -o "$bin.tmp" "$nsrc/nbdhcp6d.c" \
+		|| die "nbdhcp6d: compile failed (ZIG='$ZIG')"
+	mv "$bin.tmp" "$bin"
+fi
+install -D -m 0755 "$bin" "$ROOT/usr/libexec/nijika/nbdhcp6d"

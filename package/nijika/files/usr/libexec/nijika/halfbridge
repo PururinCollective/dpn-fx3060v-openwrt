@@ -7,6 +7,7 @@
 #   halfbridge run             follow the PPPoE session of PON_0 (procd)
 #   halfbridge status [--json] state, addresses, leases of LAN1
 #   halfbridge clear           clear the static leases and leases of LAN1
+#                              (IPv4 and IPv6)
 #
 # Start: LAN1 leaves br0, gets 192.0.2.1/32, its switch port is off until
 # the PPPoE session is up. The stock ifdown script of the PPP interface
@@ -17,6 +18,9 @@
 #            added first, so the routes through ppp<n> stay
 #   LAN1     routes: the PPPoE address /32 and the routed subnet; proxy
 #            ARP, no ICMP redirects; the switch port on
+#   ip rule  to the addresses of LAN1: the main table, ahead of the source
+#            and fwmark rules of the stock stack (from 192.0.2.1 and the
+#            port mapping marks: the table of ppp<n>)
 #   nbdhcpd  DHCP server of LAN1: the PPPoE address, then the addresses of
 #            the routed subnet (static leases), lease time, the DNS servers
 #            of the PPPoE connection, its MTU
@@ -26,6 +30,21 @@
 #            its addresses (BCP 38), not to or from br0; everything else to
 #            and from LAN1 passes (no NAT, no SPI). TCP MSS clamped to the
 #            PPP MTU.
+# IPv6 (nijika.halfbridge.ipv6, default on), while the PPPoE session is up
+# and the stock DHCPv6 client (dhclient -6) has a delegated prefix from the
+# ISP (/var/run/dhcpcV6.leases.<ppp>):
+#   LAN1     IPv6 on, fe80::1/64 (the gateway of the routers), no address
+#            of the prefix: the routers take theirs from their own prefix
+#   nbdhcp6d router advertisements (managed flag, MTU, DNS) and DHCPv6
+#            prefix delegation: the whole prefix to the router on LAN1;
+#            with a routed subnet, one part of the prefix per address of
+#            the subnet (static leases). Each delegated prefix is routed
+#            to the link-local address of its router.
+#   ppp<n>   a default route when the ISP sends no router advertisement
+#   ip rule  to and from the prefix: the main table, ahead of the stock
+#            rules
+#   ip6tables NIJIKA_HB6_IN: ICMPv6 and DHCPv6 from LAN1, nothing else.
+#            NIJIKA_HB6_FWD: as NIJIKA_HB_FWD, with the prefix as source.
 # PPPoE down (ifdown script, or no address on ppp<n>): the switch port of
 #   LAN1 off (the routers see the link go down and ask again), the DHCP
 #   server stopped, the leases cleared (the static leases of a routed
@@ -40,28 +59,36 @@
 . /usr/lib/nijika/halfbridge.sh
 
 NBDHCPD=/usr/libexec/nijika/nbdhcpd
+NBDHCP6D=/usr/libexec/nijika/nbdhcp6d
 STATE=$HB_DIR/state
 PINS=$HB_DIR/pins
 LEASES=$HB_DIR/leases
 PIDF=$HB_DIR/nbdhcpd.pid
+PINS6=$HB_DIR/pins6
+LEASES6=$HB_DIR/leases6
+PIDF6=$HB_DIR/nbdhcp6d.pid
+HB_LL=fe80::1		# IPv6 gateway on LAN1
 CMDF=$HB_DIR/cmd
 EVENT=$RTK/var/nijika/halfbridge.event
 HOOK_TAG="# nijika-halfbridge"
+RULE_PREF=27000		# ahead of the stock policy routing rules (27900-30000)
 
 ipt() { "$RTK_RUN" /bin/iptables "$@" 2>/dev/null; }
+ip6t() { "$RTK_RUN" /bin/ip6tables "$@" 2>/dev/null; }
 log() { logger -t nijika-halfbridge "$*"; }
 
 # --- state ----------------------------------------------------------------------
 
 ST=down PORT="" PPP="" WANIP="" GW="" SUBNET="" SUBNET_ERR="" SUBNET_WARN="" POOL="" SINCE=""
-DHCPSIG="" FWSIG="" SW=""
+P6="" P6LEN="" V6DEF=""
+DHCPSIG="" FWSIG="" SW="" DHCP6SIG="" FW6SIG=""
 
 state_load() {
 	[ -f "$STATE" ] || return 0
 	# KEY=VALUE lines written by state_save (addresses, names, numbers)
 	while IFS='=' read -r k v; do
 		case "$k" in
-			ST|PORT|PPP|WANIP|GW|SUBNET|SUBNET_ERR|SUBNET_WARN|POOL|SINCE) eval "$k=\$v" ;;
+			ST|PORT|PPP|WANIP|GW|SUBNET|SUBNET_ERR|SUBNET_WARN|POOL|SINCE|P6|P6LEN|V6DEF) eval "$k=\$v" ;;
 		esac
 	done < "$STATE"
 }
@@ -79,6 +106,9 @@ state_save() {
 		echo "SUBNET_WARN=$SUBNET_WARN"
 		echo "POOL=$POOL"
 		echo "SINCE=$SINCE"
+		echo "P6=$P6"
+		echo "P6LEN=$P6LEN"
+		echo "V6DEF=$V6DEF"
 	} > "$STATE.tmp" && mv "$STATE.tmp" "$STATE"
 }
 
@@ -118,6 +148,10 @@ swport() {
 
 sysctl_set() {
 	[ -w "/proc/sys/net/ipv4/conf/$1/$2" ] && echo "$3" > "/proc/sys/net/ipv4/conf/$1/$2"
+}
+
+sysctl6_set() {
+	[ -w "/proc/sys/net/ipv6/conf/$1/$2" ] && echo "$3" > "/proc/sys/net/ipv6/conf/$1/$2"
 }
 
 # PUB/PGW: the PPPoE address of ppp<n> and its peer; DUM/DGW: 192.0.2.1 is
@@ -183,14 +217,28 @@ lan_prepare() {
 	sysctl_set all send_redirects 0
 }
 
+# traffic to <address|cidr> by the main table, once
+rule_set() {
+	ip rule show 2>/dev/null | grep "^$RULE_PREF:" | grep -qF " to ${1%/32} lookup main" ||
+		ip rule add to "$1" lookup main pref "$RULE_PREF"
+}
+
+rule_del() {
+	while ip rule del to "$1" lookup main pref "$RULE_PREF" 2>/dev/null; do :; done
+}
+
 lan_routes() {
 	ip route replace "$WANIP/32" dev "$PORT"
 	[ -z "$SUBNET" ] || ip route replace "$SUBNET" dev "$PORT"
+	rule_set "$WANIP/32"
+	[ -z "$SUBNET" ] || rule_set "$SUBNET"
 }
 
 lan_unroute() {
 	[ -z "$WANIP" ] || ip route del "$WANIP/32" dev "$PORT" 2>/dev/null
 	[ -z "$SUBNET" ] || ip route del "$SUBNET" dev "$PORT" 2>/dev/null
+	[ -z "$WANIP" ] || rule_del "$WANIP/32"
+	[ -z "$SUBNET" ] || rule_del "$SUBNET"
 }
 
 # --- firewall -----------------------------------------------------------------
@@ -246,21 +294,28 @@ fw_remove() {
 
 # --- DHCP server ----------------------------------------------------------------
 
-dhcp_pid() {
+pid_of() { # <pid file>
 	local pid
-	read -r pid < "$PIDF" 2>/dev/null
+	[ -f "$1" ] || return 1
+	read -r pid < "$1"
 	case "$pid" in ''|*[!0-9]*) return 1 ;; esac
 	kill -0 "$pid" 2>/dev/null && echo "$pid"
 }
 
-dhcp_stop() {
+dhcp_pid() { pid_of "$PIDF"; }
+
+pid_stop() { # <pid file>
 	local pid i=0
-	pid=$(dhcp_pid) && kill "$pid"
+	pid=$(pid_of "$1") && kill "$pid"
 	while [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && [ $i -lt 10 ]; do
 		sleep 1
 		i=$((i + 1))
 	done
-	rm -f "$PIDF"
+	rm -f "$1"
+}
+
+dhcp_stop() {
+	pid_stop "$PIDF"
 	DHCPSIG=""
 }
 
@@ -295,11 +350,189 @@ dhcp_start() {
 	DHCPSIG=$args
 }
 
+# --- IPv6 -----------------------------------------------------------------------
+
+# the delegated prefix of the PPPoE connection, from the lease file of the
+# stock DHCPv6 client (the last lease6 block):
+#   <prefix/len> <preferred until> <valid until> <dns,dns|->
+v6_lease() {
+	local f="$RTK/var/run/dhcpcV6.leases.$PPP"
+	[ -n "$PPP" ] && [ -f "$f" ] || return 1
+	awk '
+		/^lease6[ \t]*\{/ { p = ""; ps = pl = ml = 0; d = ""; inp = 0 }
+		$1 == "iaprefix" { p = $2; inp = 1; next }
+		inp && $1 == "starts" { ps = $2 + 0 }
+		inp && $1 == "preferred-life" { pl = $2 + 0 }
+		inp && $1 == "max-life" { ml = $2 + 0 }
+		inp && $1 == "}" { inp = 0 }
+		$1 == "option" && $2 == "dhcp6.name-servers" { d = $3; gsub(/;/, "", d) }
+		END { if (p != "" && ps) print p, ps + pl, ps + ml, (d == "" ? "-" : d) }
+	' "$f"
+}
+
+# the length of a delegated prefix: the whole prefix to the router on LAN1;
+# with a routed subnet, one part per address of LAN1 (at most 16, at most
+# /64)
+v6_dlen() { # <length of the prefix>
+	local l="$1" n=0 b=0 a
+	if [ -n "$SUBNET" ]; then
+		for a in $POOL; do n=$((n + 1)); done
+		while [ $((1 << b)) -lt $n ] && [ $b -lt 4 ]; do b=$((b + 1)); done
+		l=$((l + b))
+		[ $l -le 64 ] || l=64
+	fi
+	echo "$l"
+}
+
+# the IPv6 DNS servers for LAN1: those of nijika.halfbridge.dns, else
+# those of the DHCPv6 lease
+v6_dns() { # <dns,dns|-> of the lease
+	local d n=0 u=""
+	for d in $(uci -q get nijika.halfbridge.dns); do
+		case "$d" in *:*) u="$u $d" ;; esac
+	done
+	[ -n "$u" ] || u=$(echo "$1" | tr ',' ' ')
+	for d in $u; do
+		case "$d" in -|*[!0-9a-fA-F:.]*|*:*:*:*:*:*:*:*:*) continue ;; *:*) ;; *) continue ;; esac
+		[ $n -lt 4 ] || break
+		echo "$d"
+		n=$((n + 1))
+	done
+}
+
+# traffic to or from <prefix> by the main table, once
+rule6_set() { # to|from <prefix>
+	local m="from $2 lookup main"
+	[ "$1" = to ] && m="from all to $2 lookup main"
+	ip -6 rule show 2>/dev/null | grep "^$RULE_PREF:" | grep -qF "$m" ||
+		ip -6 rule add "$1" "$2" lookup main pref "$RULE_PREF"
+}
+
+rule6_del() { # to|from <prefix>
+	while ip -6 rule del "$1" "$2" lookup main pref "$RULE_PREF" 2>/dev/null; do :; done
+}
+
+fw6_jump() { # <chain> <rule...>
+	local c="$1"
+	shift
+	ip6t -C "$c" "$@" || ip6t -I "$c" 1 "$@"
+}
+
+fw6_unjump() {
+	local c="$1"
+	shift
+	while ip6t -C "$c" "$@"; do ip6t -D "$c" "$@" || break; done
+}
+
+fw6_apply() {
+	local sig="$PORT $PPP $P6" n
+	n=$(ip6t -L NIJIKA_HB6_FWD -n | wc -l)
+	if [ "$FW6SIG" != "$sig" ] || [ "${n:-0}" -lt 3 ]; then
+		ip6t -N NIJIKA_HB6_IN || ip6t -F NIJIKA_HB6_IN
+		ip6t -N NIJIKA_HB6_FWD || ip6t -F NIJIKA_HB6_FWD
+		ip6t -A NIJIKA_HB6_IN -p icmpv6 -j ACCEPT
+		ip6t -A NIJIKA_HB6_IN -p udp --dport 547 -j ACCEPT
+		ip6t -A NIJIKA_HB6_IN -j DROP
+		ip6t -A NIJIKA_HB6_FWD -i "$PORT" -o br0 -j DROP
+		ip6t -A NIJIKA_HB6_FWD -i br0 -o "$PORT" -j DROP
+		ip6t -A NIJIKA_HB6_FWD -i "$PORT" -o "$PPP" -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu
+		ip6t -A NIJIKA_HB6_FWD -i "$PORT" -s "$P6" -j ACCEPT
+		ip6t -A NIJIKA_HB6_FWD -i "$PORT" -j DROP
+		ip6t -A NIJIKA_HB6_FWD -o "$PORT" -j ACCEPT
+		FW6SIG=$sig
+	fi
+	fw6_jump INPUT -i "$PORT" -j NIJIKA_HB6_IN
+	fw6_jump FORWARD -j NIJIKA_HB6_FWD
+}
+
+fw6_remove() {
+	fw6_unjump INPUT -i "$PORT" -j NIJIKA_HB6_IN
+	fw6_unjump FORWARD -j NIJIKA_HB6_FWD
+	ip6t -F NIJIKA_HB6_IN && ip6t -X NIJIKA_HB6_IN
+	ip6t -F NIJIKA_HB6_FWD && ip6t -X NIJIKA_HB6_FWD
+	FW6SIG=""
+}
+
+# LAN1 and ppp<n> for the prefix P6
+v6_prepare() {
+	sysctl6_set "$PORT" disable_ipv6 0
+	sysctl6_set "$PORT" accept_ra 0
+	ip -6 addr show dev "$PORT" 2>/dev/null | grep -q " $HB_LL/64 " ||
+		ip -6 addr add "$HB_LL/64" dev "$PORT" nodad
+	# no router advertisement from the ISP: the default route through
+	# ppp<n> (a point-to-point link needs no gateway address)
+	if ! ip -6 route show default 2>/dev/null | grep -q .; then
+		ip -6 route add default dev "$PPP" metric 1024 && V6DEF=1
+	fi
+	rule6_set to "$P6"
+	rule6_set from "$P6"
+	fw6_apply
+}
+
+dhcp6_stop() {
+	pid_stop "$PIDF6"
+	DHCP6SIG=""
+}
+
+# IPv6 of LAN1 gone: the routers get a last advertisement with router
+# lifetime 0, their routes go
+v6_stop() {
+	dhcp6_stop
+	if [ -n "$P6" ]; then
+		rule6_del to "$P6"
+		rule6_del from "$P6"
+		log "IPv6: $P6 no longer on LAN1"
+	fi
+	fw6_remove
+	[ "$V6DEF" = 1 ] && [ -n "$PPP" ] && ip -6 route del default dev "$PPP" metric 1024 2>/dev/null
+	V6DEF="" P6="" P6LEN=""
+	rm -f "$LEASES6"
+}
+
+# while the PPPoE session is up: the delegated prefix of the ISP to LAN1,
+# the DHCPv6 server started again when the prefix or its lifetimes change
+v6_sync() {
+	local l p="" pu vu d a mtu args
+	if hb_ipv6_on && l=$(v6_lease); then
+		# shellcheck disable=SC2086
+		set -- $l
+		p=$1 pu=$2 vu=$3 d=$4
+	fi
+	case "$p" in *:*/*) ;; *) p="" ;; esac
+	if [ -z "$p" ] || [ "${vu:-0}" -le "$(date +%s)" ]; then
+		[ -z "$P6" ] || { v6_stop; state_save; }
+		return 0
+	fi
+	if [ "$p" != "$P6" ]; then
+		[ -z "$P6" ] || v6_stop
+		P6=$p
+		log "IPv6: $P6 of $PPP to LAN1"
+	fi
+	P6LEN=$(v6_dlen "${P6#*/}")
+	v6_prepare
+	args="-i $PORT -s $HB_LL -p $P6 -L $P6LEN -V $vu -R $pu -t $(hb_lease_time) -l $LEASES6"
+	[ -z "$SUBNET" ] || args="$args -k $PINS6 -P"
+	for a in $(v6_dns "$d"); do args="$args -d $a"; done
+	read -r mtu < "/sys/class/net/$PPP/mtu" 2>/dev/null
+	case "$mtu" in ''|*[!0-9]*) ;; *) [ "$mtu" -ge 1500 ] || args="$args -m $mtu" ;; esac
+	state_save
+	[ "$args" = "$DHCP6SIG" ] && pid_of "$PIDF6" >/dev/null && return 0
+	dhcp6_stop
+	[ -x "$NBDHCP6D" ] || { log "$NBDHCP6D not found: no IPv6 on LAN1"; return 1; }
+	# shellcheck disable=SC2086
+	"$NBDHCP6D" $args </dev/null >/dev/null 2>&1 &
+	echo $! > "$PIDF6"
+	DHCP6SIG=$args
+}
+
 # --- session --------------------------------------------------------------------
 
-up() { # <PPPoE address> <gateway>
-	local old="$WANIP"
-	# ppp<n>: 192.0.2.1 first, then the PPPoE address away
+# ppp<n>: 192.0.2.1 first, then the PPPoE address away. With the same peer
+# 192.0.2.1 is a secondary address of the PPPoE address: without
+# promote_secondaries the kernel deletes it together with the primary and
+# ppp<n> is left without an address.
+ppp_swap() { # <PPPoE address> <gateway>
+	sysctl_set "$PPP" promote_secondaries 1
 	if [ "$DUM" = 1 ] && [ "$DGW" != "$2" ]; then
 		ip addr del "$HB_ADDR" ${DGW:+peer "$DGW"} dev "$PPP" 2>/dev/null
 		DUM=""
@@ -310,6 +543,11 @@ up() { # <PPPoE address> <gateway>
 			ip addr del "$1/32" dev "$PPP" 2>/dev/null
 	fi
 	ip -4 route show default | grep -q . || ip route add default dev "$PPP"
+}
+
+up() { # <PPPoE address> <gateway>
+	local old="$WANIP"
+	ppp_swap "$1" "$2"
 
 	if [ -n "$old" ] && [ "$old" != "$1" ]; then
 		ip route del "$old/32" dev "$PORT" 2>/dev/null
@@ -323,6 +561,7 @@ up() { # <PPPoE address> <gateway>
 	lan_routes
 	fw_apply
 	dhcp_start
+	v6_sync
 	swport on
 	[ "$ST" = up ] && [ "$old" = "$WANIP" ] || log "up: $WANIP${SUBNET:+ and $SUBNET} on LAN1 via $HB_ADDR (ISP gateway ${GW:-none})"
 	[ "$ST" = up ] || SINCE=$(date +%s)
@@ -333,6 +572,7 @@ up() { # <PPPoE address> <gateway>
 down() {
 	swport off
 	dhcp_stop
+	v6_stop
 	lan_unroute
 	rm -f "$LEASES"
 	if [ "$ST" = up ]; then
@@ -347,7 +587,9 @@ down() {
 # stack, finds it there), LAN1 back in br0
 teardown() {
 	dhcp_stop
+	v6_stop
 	if [ "$ST" = up ] && [ -n "$WANIP" ] && ppp_read && [ -z "$PUB" ]; then
+		sysctl_set "$PPP" promote_secondaries 1
 		ip addr add "$WANIP" ${GW:+peer "$GW"} dev "$PPP" 2>/dev/null
 		[ "$DUM" = 1 ] && ip addr del "$HB_ADDR" ${DGW:+peer "$DGW"} dev "$PPP" 2>/dev/null
 		ip -4 route show default | grep -q . || ip route add default dev "$PPP"
@@ -357,13 +599,16 @@ teardown() {
 	unhook
 	if [ -n "$PORT" ] && [ -d "/sys/class/net/$PORT" ]; then
 		ip addr del "$HB_ADDR/32" dev "$PORT" 2>/dev/null
+		ip -6 addr del "$HB_LL/64" dev "$PORT" 2>/dev/null
 		sysctl_set "$PORT" proxy_arp 0
+		# a port of br0 has no IPv6 of its own
+		sysctl6_set "$PORT" disable_ipv6 1
 		[ -d /sys/class/net/br0/bridge ] && [ ! -e "/sys/class/net/br0/brif/$PORT" ] &&
 			ip link set dev "$PORT" master br0
 	fi
 	SW=""
 	swport on
-	rm -f "$STATE" "$LEASES" "$CMDF"
+	rm -f "$STATE" "$LEASES" "$LEASES6" "$CMDF"
 	log "stopped: LAN1 back in the LAN of this device"
 }
 
@@ -371,12 +616,14 @@ teardown() {
 # routers ask again
 do_clear() {
 	dhcp_stop
-	rm -f "$PINS" "$LEASES"
+	dhcp6_stop
+	rm -f "$PINS" "$LEASES" "$PINS6" "$LEASES6"
 	log "static leases and leases of LAN1 cleared"
 	if [ "$ST" = up ]; then
 		swport off
 		sleep 3
 		dhcp_start
+		v6_sync
 		swport on
 	fi
 }
@@ -416,6 +663,8 @@ run() {
 	# a stopped daemon left its addresses: recover the PPPoE address of the
 	# state file when only 192.0.2.1 is on ppp<n>
 	PREV_ST=$ST
+	# IPv6 of a stopped daemon goes; up sets it again
+	if [ -n "$P6" ] || [ "$V6DEF" = 1 ]; then v6_stop; fi
 	ST=down
 	SW=""
 	trap 'teardown; exit 0' TERM INT
@@ -447,6 +696,7 @@ run() {
 				lan_routes
 				fw_apply
 				dhcp_start
+				v6_sync
 			fi
 		fi
 		[ "$ST" = down ] && [ $((n % 5)) = 0 ] && [ -e "/sys/class/net/br0/brif/$PORT" ] &&
@@ -461,6 +711,18 @@ run() {
 
 # --- status ---------------------------------------------------------------------
 
+# IPv6 leases: <prefix/len> <link-local> <seconds left> <static> <DUID>
+leases6_list() {
+	local now
+	now=$(date +%s)
+	[ -f "$LEASES6" ] || return 0
+	while read -r exp duid _ pfx ll pin; do
+		case "$exp" in ''|*[!0-9]*) continue ;; esac
+		[ "$exp" -gt "$now" ] && exp=$((exp - now)) || exp=0
+		echo "$pfx $ll $exp $pin $duid"
+	done < "$LEASES6"
+}
+
 # leases: <expiry epoch, 0 none> <mac> <ip> <static> <host>
 leases_list() {
 	local now
@@ -474,10 +736,11 @@ leases_list() {
 }
 
 status() {
-	local running=0 lan mac ip exp pin host a
+	local running=0 running6=0 lan mac ip exp pin host a pfx ll duid
 	mkdir -p "$HB_DIR"
 	state_load
 	dhcp_pid >/dev/null && running=1
+	pid_of "$PIDF6" >/dev/null && running6=1
 	lan=$(ip -4 -o addr show dev br0 2>/dev/null | awk '{ for (i = 1; i < NF; i++) if ($i == "inet") { sub(/\/.*/, "", $(i + 1)); print $(i + 1); exit } }')
 	# not running: what the settings give
 	if [ ! -f "$STATE" ]; then
@@ -485,6 +748,7 @@ status() {
 		SUBNET=$HB_SUBNET SUBNET_ERR=$HB_SUBNET_ERR SUBNET_WARN=$HB_SUBNET_WARN
 	fi
 	leases_list > "$HB_DIR/leases.$$" 2>/dev/null || : > "$HB_DIR/leases.$$"
+	leases6_list > "$HB_DIR/leases6.$$" 2>/dev/null || : > "$HB_DIR/leases6.$$"
 	if [ "$1" = --json ]; then
 		. /usr/share/libubox/jshn.sh
 		json_init
@@ -519,8 +783,24 @@ status() {
 			json_close_object
 		done < "$HB_DIR/leases.$$"
 		json_close_array
+		json_add_boolean ipv6 "$(hb_ipv6_on && echo 1 || echo 0)"
+		json_add_string ipv6_prefix "$P6"
+		json_add_int ipv6_length "${P6LEN:-0}"
+		json_add_string ipv6_gateway "$HB_LL"
+		json_add_boolean dhcp6_running "$running6"
+		json_add_array leases6
+		while read -r pfx ll exp pin duid; do
+			json_add_object
+			json_add_string prefix "$pfx"
+			json_add_string link_local "$( [ "$ll" = - ] || echo "$ll")"
+			json_add_int expires "$exp"
+			json_add_boolean static "$pin"
+			json_add_string duid "$duid"
+			json_close_object
+		done < "$HB_DIR/leases6.$$"
+		json_close_array
 		json_dump
-		rm -f "$HB_DIR/leases.$$"
+		rm -f "$HB_DIR/leases.$$" "$HB_DIR/leases6.$$"
 		return
 	fi
 	echo "PPPoE Half-Bridge : $(hb_on && echo on || echo off)"
@@ -545,7 +825,19 @@ status() {
 		printf '  %-15s %s  %s%s  %s\n' "$ip" "$mac" "$([ "$exp" -gt 0 ] && echo "${exp}s" || echo '-')" \
 			"$([ "$pin" = 1 ] && echo ', static')" "$([ "$host" = - ] || echo "$host")"
 	done < "$HB_DIR/leases.$$"
-	rm -f "$HB_DIR/leases.$$"
+	if ! hb_ipv6_on; then
+		echo "IPv6              : off"
+	elif [ -n "$P6" ]; then
+		echo "IPv6 prefix       : $P6 (from the ISP), /$P6LEN to each router, gateway $HB_LL"
+	else
+		echo "IPv6 prefix       : none (no delegated prefix from the ISP)"
+	fi
+	hb_ipv6_on && echo "DHCPv6 server     : $([ $running6 = 1 ] && echo running || echo stopped)"
+	while read -r pfx ll exp pin duid; do
+		printf '  %-22s %s  %s%s  DUID %s\n' "$pfx" "$ll" "$([ "$exp" -gt 0 ] && echo "${exp}s" || echo '-')" \
+			"$([ "$pin" = 1 ] && echo ', static')" "$duid"
+	done < "$HB_DIR/leases6.$$"
+	rm -f "$HB_DIR/leases.$$" "$HB_DIR/leases6.$$"
 }
 
 clear_req() {

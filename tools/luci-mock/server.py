@@ -291,6 +291,8 @@ def nijika_call(method, args):
             if str(args['lease_time']) not in ('300', '600', '1800', '3600'):
                 return {'error': 'lease_time: 300, 600, 1800 or 3600'}
             hb['lease_time'] = str(args['lease_time'])
+        if 'ipv6' in args:
+            hb['ipv6'] = '1' if args['ipv6'] else '0'
         if 'enabled' in args:
             if args['enabled'] and bridge_on():
                 return {'error': 'Bridge Mode is set: set the Router role first'}
@@ -388,12 +390,28 @@ def halfbridge_status():
         for i, (mac, host) in enumerate(HB_PINS[:len(pool) if sub and not err else 1]):
             leases.append({'mac': mac, 'ip': pool[i], 'expires': 300 - (now % 300) if i == 0 else 0,
                            'static': bool(sub and not err), 'hostname': host})
+    v6 = hb.get('ipv6', '1') != '0'
+    plen = 56
+    dlen = plen
+    if sub and not err:
+        b = 0
+        while (1 << b) < len(pool) and b < 4:
+            b += 1
+        dlen = min(plen + b, 64)
+    leases6 = []
+    if on and v6:
+        for i, (mac, host) in enumerate(HB_PINS[:len(leases)]):
+            leases6.append({'prefix': '2001:db8:100:%x::/%d' % (i << (64 - dlen), dlen) if dlen < 64 else '2001:db8:100:%x::/64' % i,
+                            'link_local': 'fe80::%s' % mac.replace(':', '')[-4:], 'expires': 300 - (int(time.time()) % 300),
+                            'static': bool(sub and not err), 'duid': '00030001' + mac.replace(':', '')})
     return {'enabled': on, 'pppoe': True, 'state': 'up' if on else 'stopped', 'since': str(int(BOOT)),
             'port': 'eth0.2.0' if on else '', 'ppp': 'ppp0' if on else '', 'wan_ip': '203.0.113.7' if on else '',
             'gateway': '198.51.100.1' if on else '', 'address': '192.0.2.1', 'lan_address': '192.168.0.1',
             'subnet_config': sub, 'subnet': sub if sub and not err else '', 'subnet_error': err,
             'subnet_warning': '', 'lease_time': int(hb.get('lease_time', '300')), 'dhcp_running': on,
-            'pool': pool if on else [], 'leases': leases}
+            'pool': pool if on else [], 'leases': leases,
+            'ipv6': v6, 'ipv6_prefix': '2001:db8:100::/56' if on and v6 else '', 'ipv6_length': dlen if on and v6 else 0,
+            'ipv6_gateway': 'fe80::1', 'dhcp6_running': on and v6, 'leases6': leases6}
 
 
 UCI = {'nijika': {

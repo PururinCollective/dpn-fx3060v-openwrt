@@ -202,8 +202,19 @@ limitations of stage 1.
   run. LAN1 leaves the LAN bridge; LAN2-LAN4 stay on the LAN of the device
   for management, without Internet. 192.0.2.1 is also the management
   address from LAN1 (SSH, LuCI, ping, from the addresses of LAN1 only).
-  WiFi, the LAN IPv6 RA server and the DHCPv6 server are off; IPv6 is not
-  given to LAN1.
+  WiFi and the IPv6 of LAN2-LAN4 (the LAN RA server and DHCPv6 server)
+  are off.
+  * *IPv6 Prefix Delegation* (on by default): the IPv6 prefix the ISP
+    delegates to the PPPoE connection (stock DHCPv6 client) goes to the
+    router on LAN1 by DHCPv6 prefix delegation, with router advertisements
+    from the gateway fe80::1 (MTU, DNS). The router routes it on its own
+    LANs; a router that also asks for an address (IA_NA) gets one of its
+    own prefix. No NAT: the prefix is routed to the link-local address of
+    the router, with the hardware acceleration. Without a router
+    advertisement from the ISP, the default route goes through the PPP
+    interface. With a routed subnet, each router gets a part of the prefix
+    (one per address of LAN1, at most 16, at most /64), with a static lease
+    per DUID that keeps its place in a new prefix of the ISP.
   * *Routed Subnet*: the subnet the ISP routes to the PPPoE connection
     (A.B.C.D/N, N 24-30, the network address): every address of it is given
     out as well (network and broadcast address included, each router gets a
@@ -217,7 +228,8 @@ limitations of stage 1.
     is replaced.
   * PPPoE down: the switch port of LAN1 goes down, so the routers see the
     link drop and ask again when it is up; the leases are cleared (the
-    static leases of a routed subnet stay).
+    static leases of a routed subnet stay). The routers get a last router
+    advertisement with router lifetime 0, and their IPv6 routes go.
   * Router writes back the values from before PPPoE Half-Bridge
     (`nijika.halfbridge.router`). Needs PON_0 as PPPoE. Not from Bridge
     Mode or the Mesh Node role.

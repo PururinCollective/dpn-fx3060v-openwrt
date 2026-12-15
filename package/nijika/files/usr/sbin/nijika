@@ -757,10 +757,18 @@ nijika_halfbridge() {
 			uci set nijika.halfbridge=halfbridge
 			uci set nijika.halfbridge.lease_time="$2"
 			restart=1 ;;
+		ipv6)
+			case "$2" in
+				on|off) ;;
+				*) echo "usage: nijika halfbridge ipv6 on|off"; return 1 ;;
+			esac
+			uci set nijika.halfbridge=halfbridge
+			uci set nijika.halfbridge.ipv6="$([ "$2" = on ] && echo 1 || echo 0)"
+			restart=1 ;;
 		clear)
 			"$f" clear || { echo "the PPPoE Half-Bridge service did not answer"; return 1; }
 			echo "Static leases and leases of LAN1 cleared." ;;
-		*) echo "usage: nijika halfbridge [status|--json|subnet <A.B.C.D/N>|subnet none|lease <s>|clear]"; return 1 ;;
+		*) echo "usage: nijika halfbridge [status|--json|subnet <A.B.C.D/N>|subnet none|lease <s>|ipv6 on|off|clear]"; return 1 ;;
 	esac
 	if [ $restart = 1 ]; then
 		uci commit nijika
@@ -901,14 +909,18 @@ System
                                   off, no Internet for this device;
                                   halfbridge: PPPoE on this device, the
                                   PPPoE address to the router on LAN1 by
-                                  DHCP (gateway 192.0.2.1), WiFi and LAN
-                                  IPv6 off; router: the settings before
-                                  Bridge Mode or PPPoE Half-Bridge again
-  halfbridge [subnet <A.B.C.D/N>|subnet none|lease <s>|clear|--json]
+                                  DHCP (gateway 192.0.2.1), the IPv6 prefix
+                                  by DHCPv6 prefix delegation, WiFi and
+                                  IPv6 of LAN2-LAN4 off; router: the
+                                  settings before Bridge Mode or PPPoE
+                                  Half-Bridge again
+  halfbridge [subnet <A.B.C.D/N>|subnet none|lease <s>|ipv6 on|off|clear|--json]
                                   PPPoE Half-Bridge: status; routed subnet
                                   of the ISP (every address to LAN1, static
-                                  leases); lease time 300, 600, 1800 or
-                                  3600 s; clear the static leases
+                                  leases; the IPv6 prefix in parts, one per
+                                  router); lease time 300, 600, 1800 or
+                                  3600 s; IPv6 prefix delegation on LAN1;
+                                  clear the static leases
   announce [on|off|lldp on|off|mndp on|off|once]
                                   LLDP and MikroTik MNDP neighbor
                                   announcements out of the LAN ports
