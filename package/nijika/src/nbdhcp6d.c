@@ -8,16 +8,19 @@
  * prefix is routed to the link-local address of its router.
  *
  *   nbdhcp6d -i <ifname> -s <link-local> -p <prefix/len> [-L <delegated len>]
- *            [-V <valid until>] [-R <preferred until>] [-t <lease seconds>]
- *            [-d <dns server> ...] [-m <mtu>] [-l <lease file>]
- *            [-k <pin file>] [-P] [-v]
+ *            [-V <valid until>] [-R <preferred until>] [-u <lifetime file>]
+ *            [-t <lease seconds>] [-d <dns server> ...] [-m <mtu>]
+ *            [-l <lease file>] [-k <pin file>] [-P] [-v]
  *
  * -s: the source address of the advertisements and the replies, the
  * gateway of the routers (on <ifname>, without DAD). -L: the length of a
  * delegated prefix, from the length of -p (the whole prefix to one router)
  * to 64; at most 16 prefixes. -V, -R: the end of the valid and preferred
  * lifetimes of -p (epoch seconds) from the ISP; the delegated lifetimes
- * end there at the latest. -P: the first prefix a client (DUID) is given
+ * end there at the latest. -u: a file with "<preferred until> <valid
+ * until>", read at start and again on SIGHUP: a renewal of the ISP lease
+ * moves the ends without a restart (a restart sends the last router
+ * advertisement and takes the routes away). -P: the first prefix a client (DUID) is given
  * stays its prefix (static lease) for as long as the pin file exists; the
  * pin file holds "<DUID> <number of the prefix>" lines, so the routers
  * keep their place in a new prefix of the ISP. The lease file holds one
@@ -100,7 +103,8 @@ static long valid_until, pref_until;
 static unsigned lease_time = 300;
 static const char *ifname, *lease_file, *pin_file;
 static int autopin, verbose;
-static volatile sig_atomic_t stop;
+static const char *life_file;
+static volatile sig_atomic_t stop, reload;
 
 static void logmsg(int prio, const char *fmt, ...)
 {
@@ -950,16 +954,35 @@ static int if_mac(void)
 
 static void on_signal(int sig)
 {
-	(void)sig;
-	stop = 1;
+	if (sig == SIGHUP)
+		reload = 1;
+	else
+		stop = 1;
+}
+
+/* the ends of the lifetimes of the ISP from the -u file */
+static void load_lifetimes(void)
+{
+	long p, v;
+	FILE *f;
+
+	if (!life_file || !(f = fopen(life_file, "r")))
+		return;
+	if (fscanf(f, "%ld %ld", &p, &v) == 2 && p >= 0 && v >= p) {
+		if (p != pref_until || v != valid_until)
+			logmsg(LOG_INFO, "lifetimes of the prefix: preferred until %ld, valid until %ld", p, v);
+		pref_until = p;
+		valid_until = v;
+	}
+	fclose(f);
 }
 
 static void usage(void)
 {
 	fprintf(stderr,
 		"usage: nbdhcp6d -i <ifname> -s <link-local> -p <prefix/len> [-L <delegated len>]\n"
-		"                [-V <valid until>] [-R <preferred until>] [-t <lease s>] [-d <dns> ...]\n"
-		"                [-m <mtu>] [-l <lease file>] [-k <pin file>] [-P] [-v]\n");
+		"                [-V <valid until>] [-R <preferred until>] [-u <lifetime file>] [-t <lease s>]\n"
+		"                [-d <dns> ...] [-m <mtu>] [-l <lease file>] [-k <pin file>] [-P] [-v]\n");
 	exit(2);
 }
 
@@ -973,7 +996,7 @@ int main(int argc, char **argv)
 	time_t now, next_ra, last_ra = 0;
 	int c, i, fd, rfd, ra_count = 0;
 
-	while ((c = getopt(argc, argv, "i:s:p:L:V:R:t:d:m:l:k:Pv")) != -1) {
+	while ((c = getopt(argc, argv, "i:s:p:L:V:R:u:t:d:m:l:k:Pv")) != -1) {
 		switch (c) {
 		case 'i': ifname = optarg; break;
 		case 's':
@@ -988,6 +1011,7 @@ int main(int argc, char **argv)
 		case 'L': dlen = atoi(optarg); break;
 		case 'V': valid_until = atol(optarg); break;
 		case 'R': pref_until = atol(optarg); break;
+		case 'u': life_file = optarg; break;
 		case 't':
 			lease_time = strtoul(optarg, NULL, 10);
 			if (lease_time < 60)
@@ -1033,6 +1057,7 @@ int main(int argc, char **argv)
 	duid_self[3] = 1;
 	memcpy(duid_self + 4, mac, 6);
 
+	load_lifetimes();
 	load_pins();
 	load_leases();
 
@@ -1049,6 +1074,7 @@ int main(int argc, char **argv)
 	sa.sa_handler = on_signal;
 	sigaction(SIGTERM, &sa, NULL);
 	sigaction(SIGINT, &sa, NULL);
+	sigaction(SIGHUP, &sa, NULL);
 	signal(SIGCHLD, SIG_DFL);
 
 	for (i = 0; i < npool; i++)
@@ -1066,6 +1092,10 @@ int main(int argc, char **argv)
 	while (!stop) {
 		int dirty = 0;
 
+		if (reload) {
+			reload = 0;
+			load_lifetimes();
+		}
 		now = now_mono();
 		if (now >= next_ra) {
 			send_ra(rfd, RA_LIFETIME);

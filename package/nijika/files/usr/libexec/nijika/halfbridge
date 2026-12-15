@@ -67,6 +67,7 @@ PIDF=$HB_DIR/nbdhcpd.pid
 PINS6=$HB_DIR/pins6
 LEASES6=$HB_DIR/leases6
 PIDF6=$HB_DIR/nbdhcp6d.pid
+LIFE6=$HB_DIR/lifetimes6
 HB_LL=fe80::1		# IPv6 gateway on LAN1
 CMDF=$HB_DIR/cmd
 EVENT=$RTK/var/nijika/halfbridge.event
@@ -486,13 +487,16 @@ v6_stop() {
 	fw6_remove
 	[ "$V6DEF" = 1 ] && [ -n "$PPP" ] && ip -6 route del default dev "$PPP" metric 1024 2>/dev/null
 	V6DEF="" P6="" P6LEN=""
-	rm -f "$LEASES6"
+	rm -f "$LEASES6" "$LIFE6"
 }
 
-# while the PPPoE session is up: the delegated prefix of the ISP to LAN1,
-# the DHCPv6 server started again when the prefix or its lifetimes change
+# while the PPPoE session is up: the delegated prefix of the ISP to LAN1.
+# The DHCPv6 server starts again when the prefix or its settings change; a
+# renewal of the ISP lease only moves the ends of the lifetimes, which the
+# running server reads again on SIGHUP (a restart would send the last
+# router advertisement and take the routes away)
 v6_sync() {
-	local l p="" pu vu d a mtu args
+	local l p="" pu vu d a mtu args pid life=""
 	if hb_ipv6_on && l=$(v6_lease); then
 		# shellcheck disable=SC2086
 		set -- $l
@@ -510,13 +514,20 @@ v6_sync() {
 	fi
 	P6LEN=$(v6_dlen "${P6#*/}")
 	v6_prepare
-	args="-i $PORT -s $HB_LL -p $P6 -L $P6LEN -V $vu -R $pu -t $(hb_lease_time) -l $LEASES6"
+	args="-i $PORT -s $HB_LL -p $P6 -L $P6LEN -u $LIFE6 -t $(hb_lease_time) -l $LEASES6"
 	[ -z "$SUBNET" ] || args="$args -k $PINS6 -P"
 	for a in $(v6_dns "$d"); do args="$args -d $a"; done
 	read -r mtu < "/sys/class/net/$PPP/mtu" 2>/dev/null
 	case "$mtu" in ''|*[!0-9]*) ;; *) [ "$mtu" -ge 1500 ] || args="$args -m $mtu" ;; esac
 	state_save
-	[ "$args" = "$DHCP6SIG" ] && pid_of "$PIDF6" >/dev/null && return 0
+	if [ "$(cat "$LIFE6" 2>/dev/null)" != "$pu $vu" ]; then
+		echo "$pu $vu" > "$LIFE6"
+		life=1
+	fi
+	if [ "$args" = "$DHCP6SIG" ] && pid=$(pid_of "$PIDF6"); then
+		[ -z "$life" ] || kill -HUP "$pid"
+		return 0
+	fi
 	dhcp6_stop
 	[ -x "$NBDHCP6D" ] || { log "$NBDHCP6D not found: no IPv6 on LAN1"; return 1; }
 	# shellcheck disable=SC2086

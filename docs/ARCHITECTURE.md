@@ -496,7 +496,12 @@ ruleset has no NAT for it.
   address of the delegated prefix. It runs
   `ip -6 route replace <prefix> via <link-local of the router> dev <LAN1>`
   for each lease and removes the routes at expiry, release and stop. The
-  lifetimes are the lease time, at most those of the ISP. No router
+  lifetimes are the lease time, at most those of the ISP. A renewal of the
+  ISP lease only moves the ends of the ISP lifetimes: the service writes
+  them to `/tmp/nijika/halfbridge/lifetimes6` and sends SIGHUP to the
+  running `nbdhcp6d`, which keeps its routes (a restart sends the last
+  router advertisement and removes them; only a new prefix or a settings
+  change restarts it). No router
   advertisement from the ISP on `ppp<n>` (no default route): the service
   adds `default dev ppp<n>`. The stock stack routes IPv6 by source
   (`from <prefix> lookup 512`) and by the port mapping marks to the table

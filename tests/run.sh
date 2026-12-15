@@ -1306,6 +1306,35 @@ EOF
 		rm -f '$D/dns6' &&
 		[ \"\$('$BB' sh -c \". '$D/v6.sh'; v6_dns 2001:db8::53,2001:db8::54; v6_dns -\" | tr '\n' ' ')\" = '2001:db8::53 2001:db8::54 ' ]"
 
+	# v6_sync: the DHCPv6 server started once, a renewal (new ends of the
+	# lifetimes) by SIGHUP, a new prefix by a restart
+	mkdir -p "$D/sync6"
+	cat > "$D/fake6" <<EOF
+#!/bin/sh
+echo start >> '$D/calls6'
+echo "\$*" > '$D/args6'
+touch '$D/running'
+EOF
+	chmod +x "$D/fake6"
+	{
+		echo "HB_LL=fe80::1 PORT=lan1 PPP=ppp0 SUBNET= P6= LEASES6='$D/sync6/leases6' LIFE6='$D/sync6/lifetimes6'"
+		echo "PINS6='$D/sync6/pins6' PIDF6='$D/sync6/pid6' NBDHCP6D='$D/fake6' DHCP6SIG="
+		echo "hb_ipv6_on() { :; }; v6_lease() { cat '$D/lease6'; }; v6_prepare() { :; }; v6_dlen() { echo 60; }"
+		echo "v6_dns() { :; }; state_save() { :; }; hb_lease_time() { echo 300; }; log() { :; }"
+		echo "pid_of() { [ -f '$D/running' ] && echo 4242; }; kill() { echo \"kill \$*\" >> '$D/calls6'; }"
+		echo "dhcp6_stop() { echo stop >> '$D/calls6'; rm -f '$D/running'; DHCP6SIG=; }"
+		sed -n '/^v6_sync() {/,/^}/p' "$HBX"
+	} > "$D/sync6.run"
+	: > "$D/calls6"
+	"$BB" sh -c ". '$D/sync6.run'
+		echo '2001:db8:aa::/60 2000000600 2000001200 -' > '$D/lease6'; v6_sync; wait
+		v6_sync; wait
+		echo '2001:db8:aa::/60 2000003700 2000007300 -' > '$D/lease6'; v6_sync; wait
+		echo '2001:db8:bb::/60 2000003700 2000007300 -' > '$D/lease6'; v6_sync; wait" >/dev/null 2>&1
+	check "IPv6: a renewal of the ISP lease reaches the running DHCPv6 server by SIGHUP; a new prefix restarts it" sh -c "
+		[ \"\$(tr '\n' ',' < '$D/calls6')\" = 'stop,start,kill -HUP 4242,stop,start,' ] && [ \"\$(cat '$D/sync6/lifetimes6')\" = '2000003700 2000007300' ] &&
+		grep -q -- '-u $D/sync6/lifetimes6 ' '$D/args6' && ! grep -q -- ' -V \| -R ' '$D/args6'"
+
 	# nbdhcp6d
 	if command -v gcc >/dev/null; then
 		gcc -std=gnu11 -O2 -Wall -Wextra -Werror -o "$W/nbdhcp6d" "$src/nbdhcp6d.c" 2>"$W/gcc6.err" &&
@@ -1448,6 +1477,26 @@ EOF
 			[ \"\$(tr '\n' ',' < '$D/k6')\" = '00030001020000000a00 0,00030001020000000b00 1,00030001020000000c00 2,00030001020000000d00 3,' ]"
 		check "DHCPv6 parts: a new prefix of the ISP, the same place in it; the old prefix with lifetime 0" sh -c "
 			[ \"\$(cat '$D/q3')\" = 'ADVERTISE T1=300 T2=480 2001:db8:200:80::/58 600 600,2001:db8:100:80::/58 0 0' ]"
+		# a renewal of the ISP lease: new ends of the lifetimes by SIGHUP, the
+		# same process, its routes kept
+		unshare -rnm sh -c "
+			mount -t sysfs sysfs /sys
+			ip link add lan1 type veth peer name rtr && ip link set lo up &&
+			for i in lan1 rtr all default; do echo 0 > /proc/sys/net/ipv6/conf/\$i/accept_dad; done
+			ip link set lan1 up && ip link set rtr up && ip addr add fe80::1/64 dev lan1 nodad && sleep 1
+			cd '$D'
+			n=\$(date +%s); echo \$((n + 100)) \$((n + 200)) > life6
+			'$W/nbdhcp6d' -i lan1 -s fe80::1 -p 2001:db8:100::/60 -t 300 -u life6 -l '$D/l6c' & P=\$!; sleep 0.5
+			'$PY' -I dhcp6c.py rtr 00030001020000000f00 rapid > q4
+			echo \$((n + 90000)) \$((n + 180000)) > life6; kill -HUP \$P; sleep 1.5
+			'$PY' -I dhcp6c.py rtr 00030001020000000f00 rapid >> q4
+			kill -0 \$P && echo alive >> q4
+			ip -6 route show dev lan1 | grep -c via >> q4
+			kill \$P; wait \$P" >/dev/null 2>&1
+		check "DHCPv6: lifetimes at most to the end of those of the ISP; new ends by SIGHUP without a restart, the route kept" sh -c "
+			set -- \$(sed -n 1p '$D/q4'); [ \"\$1 \$4\" = 'REPLY 2001:db8:100::/60' ] && [ \$5 -le 100 ] && [ \$5 -ge 95 ] && [ \$6 -le 200 ] && [ \$6 -ge 195 ] &&
+			[ \"\$(sed -n 2p '$D/q4')\" = 'REPLY T1=150 T2=240 2001:db8:100::/60 300 300 rapid' ] &&
+			[ \"\$(sed -n 3p '$D/q4')\" = alive ] && [ \"\$(sed -n 4p '$D/q4')\" = 1 ]"
 	else
 		skp "DHCPv6 exchange on veth ports" "no gcc, python3, ip or user namespaces"
 	fi
