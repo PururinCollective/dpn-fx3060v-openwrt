@@ -173,7 +173,7 @@ def nijika_call(method, args):
     if method == 'wan_status':
         pon0 = {'index': 0, 'name': 'PON_0', 'ifname': 'ppp0', 'ifIndex': '65536', 'ChannelMode': '2', 'ChannelAddrType': '0',
                 'applicationtype': '2', 'vid': '500', 'default_route': True, 'ip4': '203.0.113.7', 'prefix4': '32',
-                'gw4': '198.51.100.1', 'ip6': '2001:db8:1::7/64', 'state': 'up'}
+                'gw4': '203.0.113.1', 'ip6': '2001:db8:1::7/64', 'state': 'up'}
         if bridge_on():
             pon0.update({'ifname': 'nas0_0', 'ifIndex': '130816', 'ChannelMode': '0', 'default_route': False,
                          'ip4': '', 'prefix4': '', 'gw4': '', 'ip6': ''})
@@ -406,7 +406,7 @@ def halfbridge_status():
                             'static': bool(sub and not err), 'duid': '00030001' + mac.replace(':', '')})
     return {'enabled': on, 'pppoe': True, 'state': 'up' if on else 'stopped', 'since': str(int(BOOT)),
             'port': 'eth0.2.0' if on else '', 'ppp': 'ppp0' if on else '', 'wan_ip': '203.0.113.7' if on else '',
-            'gateway': '198.51.100.1' if on else '', 'address': '192.0.2.1', 'lan_address': '192.168.0.1',
+            'gateway': '203.0.113.1' if on else '', 'address': '198.51.100.1', 'lan_address': '192.168.0.1',
             'subnet_config': sub, 'subnet': sub if sub and not err else '', 'subnet_error': err,
             'subnet_warning': '', 'lease_time': int(hb.get('lease_time', '300')), 'dhcp_running': on,
             'pool': pool if on else [], 'leases': leases,
@@ -426,6 +426,7 @@ UCI = {'nijika': {
             'cache': '1', 'cache_size': '1048576', 'cache_optimistic': '0', 'cache_min_ttl': '0', 'cache_max_ttl': '0',
             'http3': '0', 'timeout': '10', 'ipv6_disabled': '0', 'refuse_any': '0'},
     'firewall': {'.type': 'firewall', '.name': 'firewall', '.anonymous': False, 'spi_ipv4': 'off', 'spi_ipv6': 'off'},
+    'halfbridge': {'.type': 'halfbridge', '.name': 'halfbridge', '.anonymous': False, 'enabled': '0'},
     'ui': {'.type': 'ui', '.name': 'ui', '.anonymous': False, 'developer': '0'},
     'cpu': {'.type': 'cpu', '.name': 'cpu', '.anonymous': False, 'freq': 'default'},
     'announce': {'.type': 'announce', '.name': 'announce', '.anonymous': False, 'lldp': '1', 'mndp': '1'},
@@ -548,7 +549,7 @@ if os.environ.get('MOCK_BRIDGE') == '1':
 if os.environ.get('MOCK_HALFBRIDGE'):
     UCI['nijika']['halfbridge'] = {'.type': 'halfbridge', '.name': 'halfbridge', '.anonymous': False, 'enabled': '1'}
     if os.environ['MOCK_HALFBRIDGE'] == 'subnet':
-        UCI['nijika']['halfbridge']['subnet'] = '198.51.100.8/29'
+        UCI['nijika']['halfbridge']['subnet'] = '203.0.113.8/29'
 if os.environ.get('MOCK_MESH') in ('wifi', 'wired'):
     UCI['rtk']['mib'].update({'_role': 'agent', 'DHCP_MODE': '3'})
     UCI['nijika']['vendor']['easymesh'] = 'agent'
@@ -629,13 +630,23 @@ def menu_nodes():
     return nodes
 
 
+def menu_satisfied(spec):
+    """depends.uci as LuCI's dispatcher: a missing section or option does not match."""
+    for config, sections in spec.get('depends', {}).get('uci', {}).items():
+        for section, options in sections.items():
+            have = UCI.get(config, {}).get(section)
+            if have is None or any(have.get(k) != v for k, v in options.items()):
+                return False
+    return True
+
+
 def menu_tree():
     root = {'children': {}}
     for path, spec in sorted(menu_nodes().items()):
         cur = root
         for part in path.split('/'):
             cur = cur['children'].setdefault(part, {'children': {}})
-        cur.update({k: v for k, v in spec.items() if k != 'depends'}, satisfied=True)
+        cur.update({k: v for k, v in spec.items() if k != 'depends'}, satisfied=menu_satisfied(spec))
     root['children']['admin'].update(title='Administration', action={'type': 'firstchild'}, satisfied=True)
     return root
 
@@ -645,10 +656,10 @@ def view_of(path):
     node = menu_tree()['children']['admin']
     for part in [p for p in path.split('/') if p]:
         node = node['children'].get(part)
-        if node is None:
+        if node is None or not node.get('satisfied', True):
             return None
     while node.get('action', {}).get('type') == 'firstchild' and node['children']:
-        node = min(node['children'].values(), key=lambda n: n.get('order', 99))
+        node = min((n for n in node['children'].values() if n.get('satisfied', True)), key=lambda n: n.get('order', 99))
     return node.get('action', {}).get('path') if node.get('action', {}).get('type') == 'view' else None
 
 

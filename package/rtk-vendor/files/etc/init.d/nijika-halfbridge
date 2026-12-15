@@ -5,7 +5,9 @@
 # CLI: nijika role halfbridge, nijika halfbridge): the PPPoE address of
 # PON_0 to the router on LAN1 (/usr/libexec/nijika/halfbridge). Runs when
 # nijika.halfbridge.enabled is 1. A stop (Router role, a settings change)
-# puts LAN1 back in the LAN of this device.
+# puts LAN1 back in the LAN of this device. The start also sets a missing
+# nijika.halfbridge.enabled to 0 (a restored backup of an older revision):
+# the LuCI menu depends on it.
 
 START=96
 STOP=10
@@ -14,6 +16,12 @@ PROG=/usr/libexec/nijika/halfbridge
 
 start_service() {
 	local en
+	if [ -z "$(uci -q get nijika.halfbridge.enabled)" ]; then
+		uci set nijika.halfbridge=halfbridge
+		uci set nijika.halfbridge.enabled=0
+		uci commit nijika
+		rm -f /tmp/luci-indexcache.*.json
+	fi
 	config_load nijika
 	config_get_bool en halfbridge enabled 0
 	[ "$en" = 1 ] || return 0

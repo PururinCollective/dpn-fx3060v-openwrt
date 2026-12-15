@@ -123,6 +123,13 @@ set nijika.cpu.freq='default'
 commit nijika
 END
 
+# PPPoE Half-Bridge off: the LuCI menu needs the option (menu.d depends)
+uci -q get nijika.halfbridge.enabled >/dev/null || uci -q batch <<'END'
+set nijika.halfbridge=halfbridge
+set nijika.halfbridge.enabled='0'
+commit nijika
+END
+
 uci -q get nijika.ui >/dev/null || uci -q batch <<'END'
 set nijika.ui=ui
 set nijika.ui.developer='0'

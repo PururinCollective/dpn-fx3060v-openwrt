@@ -744,7 +744,7 @@ nijika_halfbridge() {
 				*)
 					hb_subnet_check "$2" || { echo "$HB_SUBNET_ERR"; return 1; }
 					[ -z "$HB_SUBNET_WARN" ] || echo "note: $HB_SUBNET_WARN"
-					uci set nijika.halfbridge=halfbridge
+					hb_section
 					uci set nijika.halfbridge.subnet="$2"
 					;;
 			esac
@@ -754,7 +754,7 @@ nijika_halfbridge() {
 				*" $2 "*) ;;
 				*) echo "usage: nijika halfbridge lease 300|600|1800|3600 (seconds)"; return 1 ;;
 			esac
-			uci set nijika.halfbridge=halfbridge
+			hb_section
 			uci set nijika.halfbridge.lease_time="$2"
 			restart=1 ;;
 		ipv6)
@@ -762,7 +762,7 @@ nijika_halfbridge() {
 				on|off) ;;
 				*) echo "usage: nijika halfbridge ipv6 on|off"; return 1 ;;
 			esac
-			uci set nijika.halfbridge=halfbridge
+			hb_section
 			uci set nijika.halfbridge.ipv6="$([ "$2" = on ] && echo 1 || echo 0)"
 			restart=1 ;;
 		clear)
@@ -909,7 +909,7 @@ System
                                   off, no Internet for this device;
                                   halfbridge: PPPoE on this device, the
                                   PPPoE address to the router on LAN1 by
-                                  DHCP (gateway 192.0.2.1), the IPv6 prefix
+                                  DHCP (gateway 198.51.100.1), the IPv6 prefix
                                   by DHCPv6 prefix delegation, WiFi and
                                   IPv6 of LAN2-LAN4 off; router: the
                                   settings before Bridge Mode or PPPoE

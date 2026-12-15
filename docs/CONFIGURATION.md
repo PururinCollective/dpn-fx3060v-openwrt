@@ -67,7 +67,7 @@ nijika banner | version | rtk [cmd]
 | `ddns.force_interval` | `86400` | an unchanged address is sent again after this many seconds |
 | `bridge.enabled` | not set | Bridge Mode (Quick Setup > Device Role, `nijika role bridge`): set by the role change, not by hand. Secure DNS, DDNS and WireGuard do not start while it is `1` |
 | `bridge.router` | not set | list of `KEY=VALUE`: the stock configuration values from before Bridge Mode, written back by the Router role |
-| `halfbridge.enabled` | not set | PPPoE Half-Bridge (Quick Setup > Device Role, `nijika role halfbridge`): set by the role change, not by hand. Secure DNS, DDNS and WireGuard do not start while it is `1` |
+| `halfbridge.enabled` | `0` | PPPoE Half-Bridge (Quick Setup > Device Role, `nijika role halfbridge`): set by the role change, not by hand. Secure DNS, DDNS and WireGuard do not start while it is `1`. The LuCI menu depends on it: `1` shows Network > PPPoE Half-Bridge and hides Wireless, Port Forwarding, DMZ, UPnP, DDNS, Secure DNS and WireGuard |
 | `halfbridge.router` | not set | list of `KEY=VALUE`: the stock configuration values from before PPPoE Half-Bridge, written back by the Router role |
 | `halfbridge.subnet` | not set | routed subnet of the ISP, `A.B.C.D/N` (N 24-30, the network address): its addresses go to LAN1 as well, with static leases. Not set, or not valid: the PPPoE address only |
 | `halfbridge.lease_time` | `300` | DHCP lease time on LAN1 in seconds: `300`, `600`, `1800` or `3600` |

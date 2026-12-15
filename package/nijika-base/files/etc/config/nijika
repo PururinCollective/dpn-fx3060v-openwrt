@@ -229,6 +229,13 @@ config cpu 'cpu'
 	# boot speed must run for 5 minutes, or the next boot sets 'default'.
 	option freq 'default'
 
+config halfbridge 'halfbridge'
+	# PPPoE Half-Bridge role: set by Quick Setup > Device Role or `nijika
+	# role halfbridge`, not by hand. The LuCI menu follows it: 1 shows
+	# Network > PPPoE Half-Bridge, 0 shows the pages of the Router role
+	# (Wireless, Port Forwarding, DMZ, UPnP, DDNS, Secure DNS, WireGuard)
+	option enabled '0'
+
 config ui 'ui'
 	# Developer options: show expert pages and settings in LuCI (PON > ONT
 	# Identity, Superchannel in Network > Wireless)

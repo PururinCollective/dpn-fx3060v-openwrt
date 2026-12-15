@@ -4,7 +4,7 @@
  * NijikaWrt PPPoE Half-Bridge.
  * DHCP server of LAN1: gives the PPPoE address, and the addresses of a
  * routed subnet, to the routers on LAN1 as /32 addresses with the gateway
- * of this device (192.0.2.1), with the classless static routes (options
+ * of this device (198.51.100.1), with the classless static routes (options
  * 121 and 249) a client needs for a gateway outside its subnet.
  *
  *   nbdhcpd -i <ifname> -s <server address> -a <address> [-a ...]

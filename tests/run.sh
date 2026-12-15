@@ -1071,6 +1071,19 @@ EOF
 	echo nijika.halfbridge.lease_time=42 > "$D/uci"
 	check "lease time: not 300, 600, 1800 or 3600 gives 300" sh -c "[ \"\$('$hb' hb_lease_time)\" = 300 ]"
 
+	: > "$D/uci"
+	check "section: enabled 0 when not set, the role kept when set" sh -c "
+		'$hb' hb_section && grep -qx nijika.halfbridge.enabled=0 '$D/uci' &&
+		echo nijika.halfbridge.enabled=1 > '$D/uci' && '$hb' hb_section &&
+		[ \"\$(cat '$D/uci')\" = nijika.halfbridge.enabled=1 ]"
+	pyjson "menu: Network > PPPoE Half-Bridge in that role only, the pages without a function not in it" \
+		"$TOP/package/luci-app-nijika/root/usr/share/luci/menu.d/luci-app-nijika.json" \
+		"{k: v['depends']['uci']['nijika']['halfbridge']['enabled'] for k, v in d.items() if 'halfbridge' in v.get('depends', {}).get('uci', {}).get('nijika', {})} == dict({'admin/network/halfbridge': '1'}, **{'admin/' + p: '0' for p in ('network/wlan', 'network/portfw', 'network/dmz', 'services/upnp', 'services/ddns', 'services/securedns', 'services/wireguard')})"
+	check "menu: nijika.halfbridge.enabled shipped, added on upgrade and at boot" sh -c "
+		grep -A6 \"^config halfbridge 'halfbridge'\" '$TOP/package/nijika-base/files/etc/config/nijika' | grep -q \"option enabled '0'\" &&
+		grep -q \"set nijika.halfbridge.enabled='0'\" '$TOP/package/nijika-base/files/etc/uci-defaults/90-nijika-defaults' &&
+		grep -q 'uci set nijika.halfbridge.enabled=0' '$TOP/package/rtk-vendor/files/etc/init.d/nijika-halfbridge'"
+
 	printf '%s\n' "ATM_VC_TBL.0.ChannelMode=2" "ATM_VC_TBL.0.NAPT=1" "ATM_VC_TBL.0.itfGroup=16375" \
 		"ATM_VC_TBL.1.ChannelMode=0" "ATM_VC_TBL.1.itfGroup=9" "ATM_VC_TBL.2.ChannelMode=1" "ATM_VC_TBL.2.itfGroup=0" \
 		"WLAN_MBSSIB_TBL.0.wlanDisabled=0" "V6_RADVD_ENABLE=1" "DHCPV6_MODE=2" "MAP_CONTROLLER=1" > "$D/router"
@@ -1115,7 +1128,7 @@ EOF
 	# the runtime: ppp<n> addresses as `ip -o` prints them, the ifdown hook
 	mkdir -p "$D/sys/class/net/ppp0" "$D/rtk/var/ppp"
 	{
-		echo "HB_ADDR=192.0.2.1 RTK='$D/rtk' HOOK_TAG='# nijika-halfbridge' EVENT='$D/rtk/var/nijika/halfbridge.event'"
+		echo "HB_ADDR=198.51.100.1 RTK='$D/rtk' HOOK_TAG='# nijika-halfbridge' EVENT='$D/rtk/var/nijika/halfbridge.event'"
 		sed -n '/^hb_ip2int() {/,/^}/p' "$LIB/halfbridge.sh"
 		sed -n '/^ppp_read() {/,/^}/p;/^hook() {/,/^}/p;/^unhook() {/,/^}/p' "$HBX" |
 			sed "s#/sys/class/net/#$D/sys/class/net/#"
@@ -1129,9 +1142,9 @@ EOF
 	printf '%s\n' '9: ppp0    inet 60.50.1.2 peer 10.0.0.1/32 scope global ppp0\       valid_lft forever preferred_lft forever' > "$D/ipaddr"
 	check "ppp: the PPPoE address and the ISP gateway read" sh -c "
 		[ \"\$('$D/rt' 'ppp_read; echo \"\$PUB \$PGW [\$DUM]\"')\" = '60.50.1.2 10.0.0.1 []' ]"
-	printf '%s\n' '9: ppp0    inet 192.0.2.1 peer 10.0.0.1/32 scope global ppp0\       valid_lft forever preferred_lft forever' \
+	printf '%s\n' '9: ppp0    inet 198.51.100.1 peer 10.0.0.1/32 scope global ppp0\       valid_lft forever preferred_lft forever' \
 		'9: ppp0    inet 60.50.9.9 peer 10.0.0.2/32 scope global secondary ppp0\       valid_lft forever' > "$D/ipaddr"
-	check "ppp: 192.0.2.1 recognised, a new PPPoE address next to it" sh -c "
+	check "ppp: 198.51.100.1 recognised, a new PPPoE address next to it" sh -c "
 		[ \"\$('$D/rt' 'ppp_read; echo \"\$PUB \$PGW \$DUM \$DGW\"')\" = '60.50.9.9 10.0.0.2 1 10.0.0.1' ]"
 	printf '#!/bin/sh\n\necho stock\n' > "$D/rtk/var/ppp/ifdown_ppp0"
 	check "hook: one line after the shebang of the stock ifdown script, once; removed again" sh -c "
@@ -1144,11 +1157,11 @@ EOF
 		'$D/rt' hook && head -n 1 '$D/rtk/var/ppp/ifdown_ppp0' | grep -qx '#!/bin/sh' &&
 		[ -x '$D/rtk/var/ppp/ifdown_ppp0' ]"
 
-	# the address swap on a real interface: 192.0.2.1 is a secondary address of
+	# the address swap on a real interface: 198.51.100.1 is a secondary address of
 	# the PPPoE address (same peer) and stays when the PPPoE address goes
 	if command -v ip >/dev/null && unshare -rnm true 2>/dev/null; then
 		{
-			echo "HB_ADDR=192.0.2.1 RULE_PREF=27000"
+			echo "HB_ADDR=198.51.100.1 RULE_PREF=27000"
 			sed -n '/^hb_ip2int() {/,/^}/p' "$LIB/halfbridge.sh"
 			sed -n '/^sysctl_set() {/,/^}/p;/^ppp_read() {/,/^}/p;/^ppp_swap() {/,/^}/p' "$HBX"
 			sed -n '/^rule_set() {/,/^}/p;/^rule_del() {/,/^}/p;/^lan_routes() {/,/^}/p;/^lan_unroute() {/,/^}/p' "$HBX"
@@ -1160,12 +1173,12 @@ EOF
 			ip -4 -o addr show dev ppp0 | awk '{print \$4, \$6}' > '$D/swap1'
 			ip -4 route show default > '$D/swap2'
 			ip link add lan1 type dummy && ip link set lan1 up &&
-			ip rule add from 192.0.2.1 lookup 512 pref 29000 && ip route add default dev ppp0 table 512 &&
+			ip rule add from 198.51.100.1 lookup 512 pref 29000 && ip route add default dev ppp0 table 512 &&
 			PORT=lan1 WANIP=60.50.1.2 SUBNET=123.0.0.0/29 && lan_routes && lan_routes &&
-			{ ip rule show | grep '^27000:' > '$D/rule1'; } && ip route get 60.50.1.2 from 192.0.2.1 > '$D/rule2' &&
-			ip route get 123.0.0.5 from 192.0.2.1 >> '$D/rule2' && lan_unroute && { ip rule show | grep '^27000:' > '$D/rule3'; }" >/dev/null 2>&1
-		check "ppp: the PPPoE address replaced by 192.0.2.1 with the ISP gateway as peer, default route kept" sh -c "
-			[ \"\$(cat '$D/swap1')\" = '192.0.2.1 10.0.0.1/32' ] && grep -q 'default dev ppp0' '$D/swap2'"
+			{ ip rule show | grep '^27000:' > '$D/rule1'; } && ip route get 60.50.1.2 from 198.51.100.1 > '$D/rule2' &&
+			ip route get 123.0.0.5 from 198.51.100.1 >> '$D/rule2' && lan_unroute && { ip rule show | grep '^27000:' > '$D/rule3'; }" >/dev/null 2>&1
+		check "ppp: the PPPoE address replaced by 198.51.100.1 with the ISP gateway as peer, default route kept" sh -c "
+			[ \"\$(cat '$D/swap1')\" = '198.51.100.1 10.0.0.1/32' ] && grep -q 'default dev ppp0' '$D/swap2'"
 		check "rules: the addresses of LAN1 by the main table ahead of the stock source rule, once; removed again" sh -c "
 			[ \"\$(grep -c 'lookup main' '$D/rule1')\" = 2 ] && grep -q 'to 60.50.1.2 lookup main' '$D/rule1' &&
 			grep -q 'to 123.0.0.0/29 lookup main' '$D/rule1' && [ \"\$(grep -c 'dev lan1' '$D/rule2')\" = 2 ] &&
@@ -1233,20 +1246,20 @@ EOF
 		# one namespace: the client side accepts the server address as source
 		unshare -rn sh -c "
 			ip link add lan1 type veth peer name rtr && ip link set lo up && ip link set lan1 up && ip link set rtr up &&
-			ip addr add 192.0.2.1/32 dev lan1 &&
+			ip addr add 198.51.100.1/32 dev lan1 &&
 			for k in rtr all; do echo 1 > /proc/sys/net/ipv4/conf/\$k/accept_local; echo 0 > /proc/sys/net/ipv4/conf/\$k/rp_filter; done
 			cd '$D'
-			'$W/nbdhcpd' -i lan1 -s 192.0.2.1 -a 60.50.1.2 -t 300 -d 1.1.1.1 -m 1492 -l '$D/l1' & P=\$!; sleep 0.3
+			'$W/nbdhcpd' -i lan1 -s 198.51.100.1 -a 60.50.1.2 -t 300 -d 1.1.1.1 -m 1492 -l '$D/l1' & P=\$!; sleep 0.3
 			'$PY' -I dhcpc.py rtr 02:00:00:00:00:0a ra > s1; '$PY' -I dhcpc.py rtr 02:00:00:00:00:0b rb >> s1
 			kill \$P; wait \$P
-			'$W/nbdhcpd' -i lan1 -s 192.0.2.1 -a 60.50.1.2 -a 123.0.0.4 -a 123.0.0.5 -t 600 -l '$D/l2' -p '$D/p2' -P & P=\$!; sleep 0.3
+			'$W/nbdhcpd' -i lan1 -s 198.51.100.1 -a 60.50.1.2 -a 123.0.0.4 -a 123.0.0.5 -t 600 -l '$D/l2' -p '$D/p2' -P & P=\$!; sleep 0.3
 			for m in 0a 0b 0a 0c 0d; do '$PY' -I dhcpc.py rtr 02:00:00:00:00:\$m r\$m >> s2; done
 			kill \$P; wait \$P
-			'$W/nbdhcpd' -i lan1 -s 192.0.2.1 -a 60.50.1.2 -a 123.0.0.4 -a 123.0.0.5 -t 600 -l '$D/l2' -p '$D/p2' -P & P=\$!; sleep 0.3
+			'$W/nbdhcpd' -i lan1 -s 198.51.100.1 -a 60.50.1.2 -a 123.0.0.4 -a 123.0.0.5 -t 600 -l '$D/l2' -p '$D/p2' -P & P=\$!; sleep 0.3
 			'$PY' -I dhcpc.py rtr 02:00:00:00:00:0c rc > s3; '$PY' -I dhcpc.py rtr 02:00:00:00:00:0d rd >> s3
 			kill \$P; wait \$P" >/dev/null 2>&1
-		check "DHCP: the PPPoE address as /32, gateway 192.0.2.1, option 121, MTU, DNS" sh -c "
-			[ \"\$(sed -n 1p '$D/s1')\" = 'ACK 60.50.1.2 255.255.255.255 192.0.2.1 20c00002010000000000c0000201 300 1492 1.1.1.1' ]"
+		check "DHCP: the PPPoE address as /32, gateway 198.51.100.1, option 121, MTU, DNS" sh -c "
+			[ \"\$(sed -n 1p '$D/s1')\" = 'ACK 60.50.1.2 255.255.255.255 198.51.100.1 20c63364010000000000c6336401 300 1492 1.1.1.1' ]"
 		check "DHCP: one address, a second router waits for the lease of the first" sh -c "
 			[ \"\$(sed -n 2p '$D/s1')\" = TIMEOUT ]"
 		check "DHCP subnet: each router its own address, the same again, none when all are taken" sh -c "

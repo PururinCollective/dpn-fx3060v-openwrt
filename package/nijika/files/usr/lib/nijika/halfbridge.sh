@@ -8,11 +8,11 @@
 # This device keeps the PPPoE session of the Internet connection PON_0,
 # with the hardware acceleration of the stock stack, and gives the PPPoE
 # address to the router on LAN1 by DHCP, as a /32 address with the gateway
-# 192.0.2.1 (RFC 5737). With a routed subnet (nijika.halfbridge.subnet, the
+# 198.51.100.1 (RFC 5737). With a routed subnet (nijika.halfbridge.subnet, the
 # ISP routes it to the PPPoE connection), every address of the subnet is
 # given out as well: several routers on a switch at LAN1 share the
 # connection. LAN2-LAN4 stay on the LAN of this device for management,
-# without Internet. 192.0.2.1 is the management address on LAN1.
+# without Internet. 198.51.100.1 is the management address on LAN1.
 #
 # Changed for PPPoE Half-Bridge, written back by the Router role:
 #   PON_0      NAPT 0: no NAT, the address belongs to the router on LAN1
@@ -44,13 +44,29 @@
 HB_WAN=0
 HB_PORT=1		# itfGroup bit of LAN1 (stock PMAP_*: LAN1..LAN4 = bits 0..3)
 HB_SWPORT=0		# switch port of LAN1 (rt_port), as rtk-apply lan-port
-HB_ADDR=192.0.2.1	# gateway and management address on LAN1
+HB_ADDR=198.51.100.1	# gateway and management address on LAN1
 HB_DIR=/tmp/nijika/halfbridge
 HB_LEASE_TIMES="300 600 1800 3600"
 HB_SERVICES="nijika-halfbridge nijika-doh nijika-ddns nijika-wireguard"
 
 hb_on() {
 	[ "$(uci -q get nijika.halfbridge.enabled)" = 1 ]
+}
+
+# hb_section: the section with enabled set. The LuCI menu shows Network >
+# Wireless, Port Forwarding and the other pages of the Router role only while
+# nijika.halfbridge.enabled is 0 (menu.d depends): a missing option hides
+# them. The caller commits.
+hb_section() {
+	[ -n "$(uci -q get nijika.halfbridge.enabled)" ] && return 0
+	uci set nijika.halfbridge=halfbridge
+	uci set nijika.halfbridge.enabled=0
+}
+
+# LuCI evaluates the menu dependencies once and caches the result: rebuild
+# it on the next request
+hb_menu_flush() {
+	rm -f /tmp/luci-indexcache.*.json
 }
 
 hb_ipv6_on() {
@@ -206,6 +222,7 @@ halfbridge_enable() {
 	br_set DHCPV6_MODE 0 || { br_rollback; return 1; }
 	uci set nijika.halfbridge.enabled=1
 	br_done
+	hb_menu_flush
 	logger -t nijika "Device role: PPPoE Half-Bridge (PPPoE address of PON_0 to LAN1)"
 }
 
@@ -220,6 +237,7 @@ halfbridge_disable() {
 	uci set nijika.halfbridge.enabled=0
 	uci -q delete nijika.halfbridge.router
 	br_done
+	hb_menu_flush
 	logger -t nijika "Device role: Router (PON_0 settings restored)"
 }
 

@@ -70,7 +70,7 @@ return view.extend({
 		};
 
 		m = new form.JSONMap(this.data, _('PPPoE Half-Bridge Configuration'),
-			_('This page is used to configure the parameters for PPPoE Half-Bridge. This device keeps the PPPoE connection PON_0, with the hardware acceleration of the PPPoE and routing, and gives the PPPoE address by DHCP to the router on LAN1, as a /32 address with the gateway %s. The device role is set on Quick Setup > Device Role.').format(st.address || '192.0.2.1'));
+			_('This page is used to configure the parameters for PPPoE Half-Bridge. This device keeps the PPPoE connection PON_0, with the hardware acceleration of the PPPoE and routing, and gives the PPPoE address by DHCP to the router on LAN1, as a /32 address with the gateway %s. The device role is set on Quick Setup > Device Role.').format(st.address || '198.51.100.1'));
 		this.map = m;
 
 		s = m.section(form.NamedSection, 'hb', 'hb', _('Settings'));
@@ -166,8 +166,8 @@ return view.extend({
 			[ _('State'), stateText(st) ],
 			[ _('PPPoE Address'), st.wan_ip || '-' ],
 			[ _('ISP Gateway'), st.gateway || '-' ],
-			[ _('Gateway on LAN1'), st.address || '192.0.2.1' ],
-			[ _('Management Address'), _('%s from LAN1, %s from LAN2-LAN4').format(st.address || '192.0.2.1', st.lan_address || '-') ],
+			[ _('Gateway on LAN1'), st.address || '198.51.100.1' ],
+			[ _('Management Address'), _('%s from LAN1, %s from LAN2-LAN4').format(st.address || '198.51.100.1', st.lan_address || '-') ],
 			[ _('Routed Subnet'), sub ],
 			[ _('Addresses for LAN1'), (st.pool || []).join(', ') || '-' ],
 			[ _('DHCP Server'), st.dhcp_running ? _('Running') : _('Stopped') ],

@@ -69,7 +69,8 @@
 			"path": "nijika/halfbridge"
 		},
 		"depends": {
-			"acl": [ "luci-app-nijika" ]
+			"acl": [ "luci-app-nijika" ],
+			"uci": { "nijika": { "halfbridge": { "enabled": "1" } } }
 		}
 	},
 
@@ -93,7 +94,8 @@
 			"path": "nijika/wlan"
 		},
 		"depends": {
-			"acl": [ "luci-app-nijika" ]
+			"acl": [ "luci-app-nijika" ],
+			"uci": { "nijika": { "halfbridge": { "enabled": "0" } } }
 		}
 	},
 
@@ -105,7 +107,8 @@
 			"path": "nijika/portfw"
 		},
 		"depends": {
-			"acl": [ "luci-app-nijika" ]
+			"acl": [ "luci-app-nijika" ],
+			"uci": { "nijika": { "halfbridge": { "enabled": "0" } } }
 		}
 	},
 
@@ -117,7 +120,8 @@
 			"path": "nijika/dmz"
 		},
 		"depends": {
-			"acl": [ "luci-app-nijika" ]
+			"acl": [ "luci-app-nijika" ],
+			"uci": { "nijika": { "halfbridge": { "enabled": "0" } } }
 		}
 	},
 
@@ -153,7 +157,8 @@
 			"path": "nijika/upnp"
 		},
 		"depends": {
-			"acl": [ "luci-app-nijika" ]
+			"acl": [ "luci-app-nijika" ],
+			"uci": { "nijika": { "halfbridge": { "enabled": "0" } } }
 		}
 	},
 
@@ -165,7 +170,8 @@
 			"path": "nijika/ddns"
 		},
 		"depends": {
-			"acl": [ "luci-app-nijika" ]
+			"acl": [ "luci-app-nijika" ],
+			"uci": { "nijika": { "halfbridge": { "enabled": "0" } } }
 		}
 	},
 
@@ -177,7 +183,8 @@
 			"path": "nijika/dns"
 		},
 		"depends": {
-			"acl": [ "luci-app-nijika" ]
+			"acl": [ "luci-app-nijika" ],
+			"uci": { "nijika": { "halfbridge": { "enabled": "0" } } }
 		}
 	},
 
@@ -189,7 +196,8 @@
 			"path": "nijika/wireguard"
 		},
 		"depends": {
-			"acl": [ "luci-app-nijika" ]
+			"acl": [ "luci-app-nijika" ],
+			"uci": { "nijika": { "halfbridge": { "enabled": "0" } } }
 		}
 	},
 

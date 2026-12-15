@@ -29,6 +29,11 @@
  * PPPoE Half-Bridge. Router restores the settings from
  * before Bridge Mode or PPPoE Half-Bridge. A role change is applied on its
  * own; the other sections are saved when the role stays.
+ *
+ * The menu follows PPPoE Half-Bridge (menu.d depends on
+ * nijika.halfbridge.enabled): Network > PPPoE Half-Bridge is shown in that
+ * role only, and Wireless, Port Forwarding, DMZ, UPnP, DDNS, Secure DNS and
+ * WireGuard are not shown in it. The page is loaded again after the change.
  */
 
 /* EasyMesh role, Bridge Mode and PPPoE Half-Bridge -> device role */
@@ -47,6 +52,25 @@ function sansList(tag, items) {
 	return E(tag, { 'style': 'margin:0 0 0 1.5em;' + font }, items.map(function(t) {
 		return E('li', { 'style': font }, t);
 	})).outerHTML;
+}
+
+/* PPPoE Half-Bridge set or left: LuCI keeps the menu in the browser. Drop it
+ * and load the page again once the device answers, with the menu and the
+ * sections of the new role. */
+function reloadForRole(text) {
+	ui.menu.flushCache();
+	ui.showModal(_('Device Role'), [
+		E('p', {}, text),
+		E('p', { 'class': 'spinning' }, _('The page is loaded again when the device answers.'))
+	]);
+	var probe = function() {
+		fetch(L.resource('icons/loading.svg') + '?' + Date.now(), { cache: 'no-store' }).then(function() {
+			location.reload();
+		}, function() {
+			window.setTimeout(probe, 2000);
+		});
+	};
+	window.setTimeout(probe, 6000);
 }
 
 /* the sections of the current role: hidden while another role is selected */
@@ -173,8 +197,8 @@ return view.extend({
 		o.cfgvalue = function() {
 			return sansList('ul', [
 				_('This device connects to the ISP with the PPPoE login of PON_0 below. The PPPoE traffic stays on the hardware acceleration of this device.'),
-				_('LAN1: the PPPoE address is given by DHCP to the router on LAN1, as a /32 address with the gateway %s. Set the WAN of the router to DHCP. With a routed subnet of the ISP, the routers on a switch at LAN1 receive its addresses as well (Network > PPPoE Half-Bridge).').format(hb.address || '192.0.2.1'),
-				_('Management: %s from LAN1, %s from LAN2-LAN4. LAN2-LAN4 have no Internet.').format(hb.address || '192.0.2.1', this.lanAddr || '192.168.0.1'),
+				_('LAN1: the PPPoE address is given by DHCP to the router on LAN1, as a /32 address with the gateway %s. Set the WAN of the router to DHCP. With a routed subnet of the ISP, the routers on a switch at LAN1 receive its addresses as well (Network > PPPoE Half-Bridge).').format(hb.address || '198.51.100.1'),
+				_('Management: %s from LAN1, %s from LAN2-LAN4. LAN2-LAN4 have no Internet.').format(hb.address || '198.51.100.1', this.lanAddr || '192.168.0.1'),
 				_('IPv6: the prefix the ISP delegates to the PPPoE connection is given to the router on LAN1 by DHCPv6 prefix delegation (gateway fe80::1). Set the WAN of the router to DHCPv6 with a prefix request.'),
 				_('WiFi of this device is off. The IPv6 RA and DHCPv6 servers of LAN2-LAN4 are off.'),
 				_('This device has no IPv4 Internet connection: Secure DNS, DDNS and WireGuard do not run. VoIP, IPTV and TR-069 connections are not changed.')
@@ -377,9 +401,9 @@ return view.extend({
 				return Promise.resolve(null);
 			return nc.callHalfbridgeSet(want == 'halfbridge').then(function(res) {
 				if (res && res.ok)
-					ui.addNotification(null, E('p', want == 'halfbridge' ?
+					reloadForRole(want == 'halfbridge' ?
 						_('Device role set to PPPoE Half-Bridge; the WAN connection and WiFi restart. The PPPoE address is given to the router on LAN1 once the PPPoE connection is up.') :
-						_('Device role set to Router; the WAN connection and WiFi restart.')), 'info');
+						_('Device role set to Router; the WAN connection and WiFi restart.'));
 				return res;
 			});
 		}

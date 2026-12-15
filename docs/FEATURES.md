@@ -193,14 +193,14 @@ limitations of stage 1.
   Half-Bridge, `nijika role halfbridge`, `nijika halfbridge`): the device
   keeps the PPPoE connection PON_0, with the PPPoE and routing hardware
   acceleration of the stock stack, and gives the PPPoE address by DHCP to
-  the router on LAN1, as a /32 address with the gateway 192.0.2.1 (RFC
+  the router on LAN1, as a /32 address with the gateway 198.51.100.1 (RFC
   5737; option 121 for the gateway outside the subnet, the PPP MTU, the DNS
   servers of the PPPoE connection). The router on LAN1 has its WAN set to
   DHCP and does not run PPPoE on its CPU. PON_0 has no NAT; its address is
-  taken off the PPP interface (192.0.2.1 in its place), so the device has no
+  taken off the PPP interface (198.51.100.1 in its place), so the device has no
   IPv4 Internet connection of its own: Secure DNS, DDNS and WireGuard do not
   run. LAN1 leaves the LAN bridge; LAN2-LAN4 stay on the LAN of the device
-  for management, without Internet. 192.0.2.1 is also the management
+  for management, without Internet. 198.51.100.1 is also the management
   address from LAN1 (SSH, LuCI, ping, from the addresses of LAN1 only).
   WiFi and the IPv6 of LAN2-LAN4 (the LAN RA server and DHCPv6 server)
   are off.
@@ -230,6 +230,11 @@ limitations of stage 1.
     link drop and ask again when it is up; the leases are cleared (the
     static leases of a routed subnet stay). The routers get a last router
     advertisement with router lifetime 0, and their IPv6 routes go.
+  * LuCI menu: Network > PPPoE Half-Bridge is shown in this role only.
+    Wireless, Port Forwarding, DMZ, UPnP, DDNS, Secure DNS and WireGuard
+    have no function in it and are not shown. Quick Setup loads the page
+    again after the role change; after `nijika role` on the CLI, log out of
+    LuCI and log in again (the browser keeps the menu).
   * Router writes back the values from before PPPoE Half-Bridge
     (`nijika.halfbridge.router`). Needs PON_0 as PPPoE. Not from Bridge
     Mode or the Mesh Node role.

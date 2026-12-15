@@ -602,7 +602,7 @@ m_halfbridge_set() {
 	json_get_var sub subnet
 	json_get_var lt lease_time
 	json_get_var v6 ipv6
-	uci set nijika.halfbridge=halfbridge
+	hb_section
 	if [ -n "$sub" ]; then
 		hb_subnet_check "$sub" || err "$HB_SUBNET_ERR"
 		[ "$(uci -q get nijika.halfbridge.subnet)" = "$sub" ] || { uci set nijika.halfbridge.subnet="$sub"; changed=1; }
@@ -1121,7 +1121,7 @@ wan_records() {
 m_wan_status() {
 	need_vendor
 	local rec ifi cm st vl vid app at dgw ipp ppp vc ifn ip4 gw4 ip6 state line hbip
-	# PPPoE Half-Bridge: the PPPoE address is on LAN1, 192.0.2.1 on ppp<n>
+	# PPPoE Half-Bridge: the PPPoE address is on LAN1, 198.51.100.1 on ppp<n>
 	hbip=$(sed -n 's/^WANIP=//p' "$HB_DIR/state" 2>/dev/null)
 	json_init
 	json_add_array wans

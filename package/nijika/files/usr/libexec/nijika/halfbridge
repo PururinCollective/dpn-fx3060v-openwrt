@@ -9,24 +9,24 @@
 #   halfbridge clear           clear the static leases and leases of LAN1
 #                              (IPv4 and IPv6)
 #
-# Start: LAN1 leaves br0, gets 192.0.2.1/32, its switch port is off until
+# Start: LAN1 leaves br0, gets 198.51.100.1/32, its switch port is off until
 # the PPPoE session is up. The stock ifdown script of the PPP interface
 # gets one line that tells this service the session ended.
 #
 # PPPoE up (spppd has put the PPPoE address on ppp<n>):
-#   ppp<n>   192.0.2.1 peer <ISP gateway> in place of the PPPoE address,
+#   ppp<n>   198.51.100.1 peer <ISP gateway> in place of the PPPoE address,
 #            added first, so the routes through ppp<n> stay
 #   LAN1     routes: the PPPoE address /32 and the routed subnet; proxy
 #            ARP, no ICMP redirects; the switch port on
 #   ip rule  to the addresses of LAN1: the main table, ahead of the source
-#            and fwmark rules of the stock stack (from 192.0.2.1 and the
+#            and fwmark rules of the stock stack (from 198.51.100.1 and the
 #            port mapping marks: the table of ppp<n>)
 #   nbdhcpd  DHCP server of LAN1: the PPPoE address, then the addresses of
 #            the routed subnet (static leases), lease time, the DNS servers
 #            of the PPPoE connection, its MTU
 #   iptables NIJIKA_HB_IN (INPUT): DHCP, and SSH, LuCI and ping to
-#            192.0.2.1 from the addresses of LAN1 only; nothing from ppp<n>
-#            to 192.0.2.1. NIJIKA_HB_FWD (FORWARD): LAN1 forwards only from
+#            198.51.100.1 from the addresses of LAN1 only; nothing from ppp<n>
+#            to 198.51.100.1. NIJIKA_HB_FWD (FORWARD): LAN1 forwards only from
 #            its addresses (BCP 38), not to or from br0; everything else to
 #            and from LAN1 passes (no NAT, no SPI). TCP MSS clamped to the
 #            PPP MTU.
@@ -155,7 +155,7 @@ sysctl6_set() {
 	[ -w "/proc/sys/net/ipv6/conf/$1/$2" ] && echo "$3" > "/proc/sys/net/ipv6/conf/$1/$2"
 }
 
-# PUB/PGW: the PPPoE address of ppp<n> and its peer; DUM/DGW: 192.0.2.1 is
+# PUB/PGW: the PPPoE address of ppp<n> and its peer; DUM/DGW: 198.51.100.1 is
 # on it, with that peer. Return 1 when there is no ppp<n>.
 ppp_read() {
 	local l p
@@ -538,8 +538,8 @@ v6_sync() {
 
 # --- session --------------------------------------------------------------------
 
-# ppp<n>: 192.0.2.1 first, then the PPPoE address away. With the same peer
-# 192.0.2.1 is a secondary address of the PPPoE address: without
+# ppp<n>: 198.51.100.1 first, then the PPPoE address away. With the same peer
+# 198.51.100.1 is a secondary address of the PPPoE address: without
 # promote_secondaries the kernel deletes it together with the primary and
 # ppp<n> is left without an address.
 ppp_swap() { # <PPPoE address> <gateway>
@@ -672,7 +672,7 @@ run() {
 	[ -z "$SUBNET_ERR" ] || log "$SUBNET_ERR: the PPPoE address only"
 	[ -z "$SUBNET_WARN" ] || log "$SUBNET_WARN"
 	# a stopped daemon left its addresses: recover the PPPoE address of the
-	# state file when only 192.0.2.1 is on ppp<n>
+	# state file when only 198.51.100.1 is on ppp<n>
 	PREV_ST=$ST
 	# IPv6 of a stopped daemon goes; up sets it again
 	if [ -n "$P6" ] || [ "$V6DEF" = 1 ]; then v6_stop; fi
