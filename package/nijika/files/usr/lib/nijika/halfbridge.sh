@@ -37,9 +37,10 @@
 #               DHCPv6 prefix delegation); 0: no IPv6 on LAN1
 #
 #   halfbridge_enable / halfbridge_disable   write the configuration; the
-#                                    caller commits and applies BR_AREAS,
-#                                    then calls halfbridge_services. Return
-#                                    1 with BR_ERR on an error.
+#                                    caller commits (mib_commit) and reboots
+#                                    (role_reboot, bridge.sh). Return 1 with
+#                                    BR_ERR on an error: the caller applies
+#                                    BR_AREAS, no reboot.
 
 HB_WAN=0
 HB_PORT=1		# itfGroup bit of LAN1 (stock PMAP_*: LAN1..LAN4 = bits 0..3)
@@ -47,7 +48,6 @@ HB_SWPORT=0		# switch port of LAN1 (rt_port), as rtk-apply lan-port
 HB_ADDR=198.51.100.1	# gateway and management address on LAN1
 HB_DIR=/tmp/nijika/halfbridge
 HB_LEASE_TIMES="300 600 1800 3600"
-HB_SERVICES="nijika-halfbridge nijika-doh nijika-ddns nijika-wireguard"
 
 hb_on() {
 	[ "$(uci -q get nijika.halfbridge.enabled)" = 1 ]
@@ -61,12 +61,6 @@ hb_section() {
 	[ -n "$(uci -q get nijika.halfbridge.enabled)" ] && return 0
 	uci set nijika.halfbridge=halfbridge
 	uci set nijika.halfbridge.enabled=0
-}
-
-# LuCI evaluates the menu dependencies once and caches the result: rebuild
-# it on the next request
-hb_menu_flush() {
-	rm -f /tmp/luci-indexcache.*.json
 }
 
 hb_ipv6_on() {
@@ -222,7 +216,6 @@ halfbridge_enable() {
 	br_set DHCPV6_MODE 0 || { br_rollback; return 1; }
 	uci set nijika.halfbridge.enabled=1
 	br_done
-	hb_menu_flush
 	logger -t nijika "Device role: PPPoE Half-Bridge (PPPoE address of PON_0 to LAN1)"
 }
 
@@ -237,17 +230,5 @@ halfbridge_disable() {
 	uci set nijika.halfbridge.enabled=0
 	uci -q delete nijika.halfbridge.router
 	br_done
-	hb_menu_flush
 	logger -t nijika "Device role: Router (PON_0 settings restored)"
-}
-
-# the running part and the services that need an Internet connection of
-# this device: their init scripts check the role
-halfbridge_services() {
-	local s
-	for s in $HB_SERVICES; do
-		[ -x "/etc/init.d/$s" ] || continue
-		"/etc/init.d/$s" enabled || continue
-		"/etc/init.d/$s" restart >/dev/null 2>&1
-	done
 }

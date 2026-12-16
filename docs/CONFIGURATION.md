@@ -21,7 +21,7 @@ nijika upgrade [--commit] <fw.bin>    write firmware to the other bank
 nijika mib get|set|def|all|chain      stock configuration database
 nijika boa [hidden|lan]               stock D-Link GUI on :8080: router-only or LAN
 nijika doh [on|off|url|add|del <upstream>|mode <mode>]   Secure DNS status / switch / upstreams / upstream mode
-nijika role [router|bridge|halfbridge]   Device role status / Bridge Mode (PON_0 bridged to LAN1) / PPPoE Half-Bridge (PPPoE address to LAN1) / back to Router
+nijika role [router|bridge|halfbridge]   Device role status / Bridge Mode (PON_0 bridged to LAN1) / PPPoE Half-Bridge (PPPoE address to LAN1) / back to Router; a change reboots the device
 nijika halfbridge [subnet <A.B.C.D/N>|subnet none|lease <s>|ipv6 on|off|clear|--json]   PPPoE Half-Bridge status / routed subnet / lease time / IPv6 prefix delegation / clear the static leases
 nijika announce [on|off|lldp on|off|mndp on|off|once]   LLDP / MNDP neighbor announcements
 nijika cpu [<MHz>|default]            CPU clock status / set it (400-1200 MHz)

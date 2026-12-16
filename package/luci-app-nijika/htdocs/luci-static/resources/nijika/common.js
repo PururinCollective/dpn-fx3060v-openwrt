@@ -558,6 +558,40 @@ return baseclass.extend({
 		return box;
 	},
 
+	/* After a change of the Device Role: the device reboots by itself
+	 * (role_reboot). Load the page again at the first of the hosts that was
+	 * down (two missed answers in a row) and answers: a host that answers all
+	 * the time is another device, or this one before it goes down. The menu of
+	 * the role before is dropped: LuCI keeps it in the browser. hosts: []
+	 * when the address of the device is not known (Mesh Node): only the
+	 * message. */
+	roleReboot: function(text, hosts) {
+		var missed = {}, start = Date.now(), done = false;
+		ui.menu.flushCache();
+		ui.showModal(_('Rebooting…'), [
+			E('p', {}, text),
+			hosts.length ? E('p', { 'class': 'spinning' }, _('The device is rebooting, this page reloads when it is back.')) : E([])
+		]);
+		var probe = function(h) {
+			ui.pingDevice(location.protocol.replace(':', ''), h).then(function() {
+				if (missed[h] >= 2 || (h == location.host && Date.now() - start > 180000)) {
+					if (!done)
+						(h == location.host) ? location.reload() :
+							location.assign(location.protocol + '//' + h + location.pathname);
+					done = true;
+				}
+				else
+					missed[h] = 0;
+			}, function() {
+				missed[h] = (missed[h] || 0) + 1;
+			}).then(function() {
+				if (!done)
+					window.setTimeout(function() { probe(h); }, 2000);
+			});
+		};
+		window.setTimeout(function() { hosts.forEach(probe); }, 3000);
+	},
+
 	rebootPrompt: function(self, msg) {
 		ui.showModal(_('Reboot required'), [
 			E('p', {}, msg || _('The stock configuration was saved. The PON/WAN stack picks it up after a reboot.')),

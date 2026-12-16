@@ -541,9 +541,19 @@ return view.extend({
 			var sec = this.section, val = function(n) { var w = sec.getUIElement(sid, n); return w ? w.getValue() : null; };
 			var role = val('_em_role');
 			if (role == 'agent' && em.role != 'agent' &&
-			    !confirm(_('The LAN of this unit becomes a DHCP client and its DHCP server stops. Continue?')))
+			    !confirm(_('The LAN of this unit becomes a DHCP client and its DHCP server stops. The device reboots. Continue?')))
+				return;
+			if (role != 'agent' && em.role == 'agent' &&
+			    !confirm(_('The LAN of this unit returns to its router address and its DHCP server starts. The device reboots. Continue?')))
 				return;
 			return nc.callEasymeshSet(role, val('_em_backhaul') || '0', val('_em_name') || '').then(function(res) {
+				if (res && res.ok && res.rebooting) {
+					nc.roleReboot(role == 'agent' ?
+						_('EasyMesh set to agent. The device reboots and its LAN becomes a DHCP client: open LuCI at the address the controller gives this unit.') :
+						_('EasyMesh set to %s. LuCI is at %s after the reboot.').format(role, uci.get('rtk', 'mib', 'LAN_IP_ADDR') || '?'),
+						role == 'agent' ? [] : [ uci.get('rtk', 'mib', 'LAN_IP_ADDR') || location.host ]);
+					return;
+				}
 				notify(res, _('EasyMesh set to %s; WiFi restarts.').format(role));
 				if (res && res.ok)
 					view.emReload(role, val('_em_backhaul') || '0');

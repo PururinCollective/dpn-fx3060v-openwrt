@@ -31,6 +31,12 @@ need_vendor() {
 
 # --- small readers ---------------------------------------------------------
 
+# the SIP lines of the phone ports on the case (DEVICE_FXS_PORTS of the
+# device profile): 0, or 0 and 1
+voip_lines() {
+	[ "${NIJIKA_FXS_PORTS:-2}" = 1 ] && echo 0 || echo "0 1"
+}
+
 voip_get() { # field chid proxy
 	rtk /bin/voipflashcmd get "$1" "$2" "$3" 2>/dev/null | sed -n "s/^$1: //p" | head -n 1
 }
@@ -231,7 +237,7 @@ m_quick_get() {
 	json_close_array
 
 	json_add_array voip
-	for chid in 0 1; do
+	for chid in $(voip_lines); do
 		json_add_object
 		json_add_int line "$chid"
 		json_add_boolean enable "$(voip_get enable "$chid" 0 | grep -q '^1' && echo 1 || echo 0)"
@@ -357,7 +363,7 @@ m_quick_set() {
 			json_get_var pw password
 			json_get_var disp display
 			json_select ..
-			case "$chid" in 0|1) ;; *) continue ;; esac
+			case " $(voip_lines) " in *" $chid "*) ;; *) continue ;; esac
 			QS_VOIP=1
 			rtk /bin/voipflashcmd set enable "${en:-0}" "$chid" 0 >/dev/null 2>&1
 			# A disabled line keeps its stored account (fields are hidden in the UI).
@@ -385,7 +391,7 @@ m_quick_set() {
 
 # --- VoIP ------------------------------------------------------------------
 
-# Per line (CHID 0/1) and proxy (0 primary, 1 backup): the keys the stock
+# Per line (CHID 0/1, voip_lines) and proxy (0 primary, 1 backup): the keys the stock
 # voipflashcmd knows (stock GUI: VoIP > Port1/Port2).
 VOIP_KEYS="enable display_name number login_id password addr port domain_name"
 
@@ -394,7 +400,7 @@ m_voip_get() {
 	local chid proxy k
 	json_init
 	json_add_array lines
-	for chid in 0 1; do
+	for chid in $(voip_lines); do
 		json_add_object
 		json_add_int line "$chid"
 		json_add_array proxies
@@ -428,6 +434,7 @@ m_voip_set() {
 		json_select ..
 		case " $VOIP_KEYS " in *" $k "*) ;; *) failed="$failed $k"; continue ;; esac
 		case "$c$p" in [01][01]) ;; *) failed="$failed $k"; continue ;; esac
+		case " $(voip_lines) " in *" $c "*) ;; *) failed="$failed $k"; continue ;; esac
 		if rtk /bin/voipflashcmd set "$k" "$v" "$c" "$p" >/dev/null 2>&1; then ok=$((ok + 1)); else failed="$failed $k"; fi
 	done
 	[ $ok -gt 0 ] && apply_detached voip
@@ -514,7 +521,7 @@ m_easymesh_get() {
 # role the LAN serves DHCP again (DHCP_MODE 2).
 m_easymesh_set() {
 	need_vendor
-	local role backhaul name prev t i lan
+	local role backhaul name prev t i
 	json_load "$1"
 	json_get_var role role
 	json_get_var backhaul backhaul
@@ -536,16 +543,30 @@ m_easymesh_set() {
 			done
 		done
 	fi
-	lan=0
 	if [ "$prev" = agent ] && [ "$role" != agent ] && [ "$(mib_get DHCP_MODE)" = 3 ]; then
 		mib_set DHCP_MODE 2
-		lan=1
 	fi
-	( sleep 1; rtk_apply easymesh "$role" "$prev" "$backhaul"
-	  [ $lan = 1 ] && rtk_apply lan ) </dev/null >/dev/null 2>&1 &
+	# Mesh Node set or left is a change of the Device Role: configuration
+	# only, the boot starts the LAN and the WiFi in the new role
+	if [ "$role" != "$prev" ] && { [ "$role" = agent ] || [ "$prev" = agent ]; }; then
+		rtk_apply easymesh "$role" "$prev" "$backhaul" norestart || err "rtk-apply easymesh failed"
+		mib_commit
+		role_reboot
+		json_role_reboot
+		return
+	fi
+	( sleep 1; rtk_apply easymesh "$role" "$prev" "$backhaul" ) </dev/null >/dev/null 2>&1 &
 	json_init
 	json_add_boolean ok 1
-	if [ $lan = 1 ] || [ "$role" = agent ]; then json_add_apply wlan lan; else json_add_apply wlan; fi
+	json_add_apply wlan
+	json_dump
+}
+
+# the reply to a change of the Device Role: the device reboots (role_reboot)
+json_role_reboot() {
+	json_init
+	json_add_boolean ok 1
+	json_add_boolean rebooting 1
 	json_dump
 }
 
@@ -562,22 +583,28 @@ m_bridge_get() {
 }
 
 # {"enabled": true|false}: Bridge Mode on, or back to the Router role. The
-# configuration is written at once, the running stack follows in the
-# background (WAN, WiFi, LAN IPv6), then the services that need the Internet.
+# configuration is written at once, then the device reboots into the role.
+# After an error the role stays and the running stack gets the values in the
+# configuration again: a WAN record was taken down before the failed write.
 m_bridge_set() {
 	need_vendor
-	local en rc=0
+	local en was rc=0
 	json_load "$1"
 	json_get_var en enabled
+	was=$(bridge_on && echo 1 || echo 0)
 	if [ "$en" = 1 ]; then bridge_enable || rc=1; else bridge_disable || rc=1; fi
-	# also after an error: a WAN record taken down before the failed write
-	# comes up again with the values in the configuration
 	mib_commit
-	( sleep 1; apply_run $BR_AREAS; /usr/libexec/rtk/bridge-isolate; bridge_services ) </dev/null >/dev/null 2>&1 &
-	[ $rc = 0 ] || err "${BR_ERR:-failed}"
+	if [ $rc != 0 ]; then
+		( sleep 1; apply_run $BR_AREAS; /usr/libexec/rtk/bridge-isolate ) </dev/null >/dev/null 2>&1 &
+		err "${BR_ERR:-failed}"
+	fi
+	if [ "$was" != "$(bridge_on && echo 1 || echo 0)" ]; then
+		role_reboot
+		json_role_reboot
+		return
+	fi
 	json_init
 	json_add_boolean ok 1
-	json_add_apply $BR_AREAS
 	json_dump
 }
 
@@ -591,9 +618,8 @@ m_halfbridge_get() {
 
 # {"enabled": true|false (optional: the Device Role), "subnet": "A.B.C.D/N"
 # or "" (optional), "lease_time": 300|600|1800|3600 (optional)}. A role
-# change is written at once, the running stack follows in the background
-# (WAN, WiFi, LAN IPv6), then the services; a settings change restarts the
-# PPPoE Half-Bridge service.
+# change is written at once, then the device reboots into the role (as
+# bridge_set); a settings change restarts the PPPoE Half-Bridge service.
 m_halfbridge_set() {
 	need_vendor
 	local en sub lt v6 _t rc=0 changed=0 role=0
@@ -624,17 +650,19 @@ m_halfbridge_set() {
 		0|false) hb_on && { halfbridge_disable || rc=1; role=1; } ;;
 	esac
 	if [ $role = 1 ]; then
-		# also after an error: a WAN record taken down before the failed
-		# write comes up again with the values in the configuration
 		mib_commit
-		( sleep 1; apply_run $BR_AREAS; halfbridge_services ) </dev/null >/dev/null 2>&1 &
-		[ $rc = 0 ] || err "${BR_ERR:-failed}"
+		if [ $rc != 0 ]; then
+			( sleep 1; apply_run $BR_AREAS ) </dev/null >/dev/null 2>&1 &
+			err "${BR_ERR:-failed}"
+		fi
+		role_reboot
+		json_role_reboot
+		return
 	elif [ $changed = 1 ] && hb_on; then
 		( sleep 1; /etc/init.d/nijika-halfbridge restart ) </dev/null >/dev/null 2>&1 &
 	fi
 	json_init
 	json_add_boolean ok 1
-	[ $role = 1 ] && json_add_apply $BR_AREAS
 	json_dump
 }
 

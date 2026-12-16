@@ -183,4 +183,8 @@ Same partitions and U-Boot environment as the A1, but smaller rootfs volumes:
   5 GHz, RTK66287 on 2.4 GHz) and by the regulatory EIRP limit; a level above
   the calibrated range reduces 802.11ax modulation quality and usable range.
   Not measured on the test unit.
-* FXS: DUSLIC XS (`DUSLIC XS device driver, version 1.3.1.0`), TAPI 4.17.
+* FXS: one phone port (TEL) on the case, DUSLIC XS
+  (`DUSLIC XS device driver, version 1.3.1.0`), TAPI 4.17. The kernel finds a
+  single-channel SLIC (`Initialize Intel slic(0) dxs101 successfully`,
+  `/proc/voip/ch0` only); the stock configuration still has two SIP lines
+  (`DEVICE_FXS_PORTS=1`: LuCI shows the first).

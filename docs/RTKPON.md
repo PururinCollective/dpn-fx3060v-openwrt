@@ -44,7 +44,7 @@ switch port and MDIO address.
 | LAN (2.5GbE) | RTL8221B, `port4`, MDIO address 7, `2500base-x` | none | RTL8221B, switch port 4, MDIO address 7, HiSGMII |
 | WiFi 5 GHz | RTL8852CE (`10ec:c852`), PCIe 0 | RTL8852CE | RTL8852CE (`10ec:c852`), PCIe bus 0000 |
 | WiFi 2.4 GHz | RTL8192XB (`10ec:0192`), PCIe 1 | RTL8192XB | RTL8192XB (`10ec:0192`), PCIe bus 0001 |
-| Voice | 1 FXS, MaxLinear DXS (PEF32001) on SSP and SPI | 2 FXS | 2 FXS, DUSLIC XS |
+| Voice | 1 FXS, MaxLinear DXS (PEF32001) on SSP and SPI | 2 FXS | 1 FXS, DUSLIC XS (DXS101) |
 | Console | UART, 115200 8N1 | ttyS0, 115200 8N1 | ttyS0, 115200 8N1 |
 
 Sources: the HG325AX30 device tree (`dts/rtl9607dq-vsol-hg325ax30.dts`) and
@@ -114,7 +114,7 @@ DPN-FX3060V UART log or flash dump. NijikaWrt never writes mtd0
 | OTP and chip identification | Through SiP calls of its own BL31 | The stock BL31 (ATF v1.5) stays; whether it answers these calls is not known, so the drivers that use them stay off until checked |
 | Reserved memory | `ne_noncache` 0x09000000 (0x1a50000), `ne_cache` 0x0bc48000 (0x10000), TF-A 0x0ffc0000 | Compare with the stock DPN-FX3060V device tree (`ubi_DTB<n>`) |
 | LAN ports | 3x GbE and lan4 at 2.5GbE | A1: 4x GbE. B1: 4x GbE and the 2.5GbE port |
-| FXS | 1 channel | 2 channels |
+| FXS | 1 channel | A1: 2 channels. B1: 1 channel |
 | License of the code | GPL-2.0, partly derived from GPL sources released by Cortina-Access (`aal_*`, CA77xx drivers); the GPON SerDes table is generated from a vendor file; BL2 DDR code partly from Realtek ameba-rtos (Apache-2.0) | AGENTS.md section 1: no vendor source code in this repository |
 
 ## Path for the A1 and B1 that keeps a stock bank
@@ -163,7 +163,7 @@ Each point needs the UART log of the unit (AGENTS.md sections 3, 11 and 12):
    device tree.
 7. Switch port to front port mapping and the B1 2.5GbE port (open point in
    `devices/dpn-fx3060v-b1/NOTES.md`).
-8. Second FXS channel on the SLIC.
+8. Second FXS channel on the SLIC (A1).
 9. Code origin: decide with the repo members how vendor-derived GPL code and
    generated vendor tables relate to AGENTS.md section 1 before anything of
    the project is used in or by this repository. A separate target built from

@@ -7,17 +7,18 @@
 'require nijika.common as nc';
 
 /*
- * Services > VoIP: the SIP accounts of both phone lines, as the stock GUI's
+ * Services > VoIP: the SIP accounts of the phone lines, as the stock GUI's
  * VoIP > Port1 / Port2 pages: per line a primary and a backup proxy, each
  * with its own account. Read and written with the stock voipflashcmd
  * (enable, display_name, number, login_id, password, addr, port,
  * domain_name per line and proxy); saving restarts the VoIP stack like the
  * stock page (voip_flash_server_update + solar restart, see docs/BOA.md).
- * One tab (and form map) per phone port.
+ * One tab (and form map) per phone port on the case (voip_get: the lines of
+ * the device, two on the A1, one on the B1).
  */
 
 var KEYS = [ 'enable', 'display_name', 'number', 'login_id', 'password', 'addr', 'port', 'domain_name' ];
-var LINES = 2, PROXIES = 2;
+var PROXIES = 2;
 
 function sid(line, proxy) {
 	return 'l%dp%d'.format(line, proxy);
@@ -33,7 +34,7 @@ return view.extend({
 
 		this.orig = {};
 		this.maps = [];
-		for (var line = 0; line < LINES; line++) {
+		for (var line = 0; line < (lines || []).length; line++) {
 			var data = {};
 			for (var p = 0; p < PROXIES; p++) {
 				var v = (((lines || [])[line] || {}).proxies || [])[p] || {};
@@ -78,13 +79,15 @@ return view.extend({
 			var view = E([], [
 				E('h2', {}, _('VoIP')),
 				E('div', { 'class': 'cbi-map-descr' },
-					_('This page is used to configure the SIP accounts of the two phone ports (FXS). Each line registers with its primary proxy; the backup proxy is used when the primary proxy does not answer. Saving restarts the VoIP stack: the calls in progress are dropped.')),
+					_('This page is used to configure the SIP accounts of the phone ports (FXS). Each line registers with its primary proxy; the backup proxy is used when the primary proxy does not answer. Saving restarts the VoIP stack: the calls in progress are dropped.')),
 				E('div', {}, nodes.map(function(node, i) {
-					return E('div', { 'data-tab': 'phone%d'.format(i + 1), 'data-tab-title': _('Phone %d').format(i + 1) }, [ node ]);
+					/* one phone port: no tabs (a pane without its tab bar is hidden) */
+					return E('div', nodes.length > 1 ? { 'data-tab': 'phone%d'.format(i + 1), 'data-tab-title': _('Phone %d').format(i + 1) } : {}, [ node ]);
 				}))
 			]);
 			/* the tab bar goes in front of the panes' container */
-			ui.tabs.initTabGroup(view.lastElementChild.childNodes);
+			if (nodes.length > 1)
+				ui.tabs.initTabGroup(view.lastElementChild.childNodes);
 			return view;
 		});
 	},
@@ -104,7 +107,7 @@ return view.extend({
 
 		return Promise.all(this.maps.map(function(m) { return m.save(); })).then(function() {
 			var values = [];
-			for (var l = 0; l < LINES; l++)
+			for (var l = 0; l < self.maps.length; l++)
 				for (var p = 0; p < PROXIES; p++)
 					KEYS.forEach(function(k) {
 						var id = sid(l, p);

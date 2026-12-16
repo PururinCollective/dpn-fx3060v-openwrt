@@ -401,6 +401,19 @@ t_wrapper() {
 	echo 'bogus' > "$V/nijika/doh"; stock; run
 	check "switch file without a port: stock config unchanged" sh -c "! grep -q '^port=' '$V/dnsmasq.conf'"
 
+	# nijika-doh with DoH off: dnsproxy is stopped and the service data
+	# (name, reload trigger) is still there for rc.common to send
+	{
+		echo "config_load() { :; }; config_get_bool() { eval \"\$1=0\"; }; pidof() { echo 1; }"
+		echo "procd_kill() { DATA=; echo kill >> '$V/doh.calls'; }; DATA=registered; initscript=nijika-doh"
+		sed "1d; s|/usr/libexec/rtk/doh-apply|echo apply >> '$V/doh.calls'; :|" \
+			"$TOP/package/rtk-vendor/files/etc/init.d/nijika-doh"
+		echo 'start_service; echo "$DATA"'
+	} > "$V/doh-init"
+	: > "$V/doh.calls"
+	check "DoH off: dnsproxy stopped, the service keeps its reload trigger" sh -c "
+		[ \"\$('$BB' sh '$V/doh-init')\" = registered ] && [ \"\$(tr '\n' ' ' < '$V/doh.calls')\" = 'kill apply ' ]"
+
 	# dnsproxy command line (/usr/libexec/nijika/dnsproxy-run)
 	cat > "$V/functions.sh" <<'FN'
 config_load() { :; }
@@ -814,6 +827,56 @@ STUB
 		printf '|'
 		tr '\n' ';' < "$D/calls"
 	}
+	# the Device Role and the phone lines, with the methods stubbed around them
+	cat > "$D/role.sh" <<STUB
+NIJIKA_FXS_PORTS=\${FXS:-2}
+BR=0; HB=0; MAP=\${MAP:-1}
+bridge_on() { [ \$BR = 1 ]; }
+hb_on() { [ \$HB = 1 ]; }
+hb_section() { :; }
+uci() { :; }
+bridge_enable() { BR_AREAS=wan:0; BR_ERR=broken; [ -z "\$FAIL" ] && BR=1; }
+bridge_disable() { BR=0; }
+halfbridge_enable() { BR_AREAS=wan:0; BR_ERR=broken; [ -z "\$FAIL" ] && HB=1; }
+halfbridge_disable() { HB=0; }
+mib_get() { [ "\$1" = MAP_CONTROLLER ] && echo \$MAP; [ "\$1" = DHCP_MODE ] && echo 3; }
+mib_set() { [ "\$1" = DHCP_MODE ] && echo "\$1=\$2" >> '$D/calls'; :; }
+mib_commit() { echo commit >> '$D/calls'; }
+apply_run() { echo "apply \$*" >> '$D/calls'; }
+rtk_apply() { echo "rtk-apply \$*" >> '$D/calls'; }
+role_reboot() { echo reboot >> '$D/calls'; }
+sleep() { :; }
+rtk() { echo "voip \$*" >> '$D/calls'; }
+STUB
+	role() { # CODE [VAR=VALUE...] -> reply|calls (one line)
+		local code="$1"; shift
+		: > "$D/calls"
+		env "$@" QEMU_LD_PREFIX="$R" PATH="$R/usr/bin:$PATH" qemu-aarch64-static -L "$R" "$R/bin/busybox" sh -c \
+			". '$D/rpcd.sh'; . '$D/env.sh'; . '$D/role.sh'; $code; wait" 2>/dev/null | tr -d '\n'
+		printf '|'
+		tr '\n' ';' < "$D/calls"
+	}
+	local rb='{ "ok": true, "rebooting": true }|commit;reboot;'
+	check "role: Bridge Mode and PPPoE Half-Bridge are committed, then reboot, nothing applied live" sh -c "
+		[ '$(role "m_bridge_set '{\"enabled\":true}'")' = '$rb' ] && [ '$(role "m_halfbridge_set '{\"enabled\":true}'")' = '$rb' ]"
+	check "role: back to Router reboots, the role it has already does not" sh -c "
+		[ '$(role "HB=1; m_halfbridge_set '{\"enabled\":false}'")' = '$rb' ] &&
+		[ '$(role "BR=1; m_bridge_set '{\"enabled\":false}'")' = '$rb' ] &&
+		[ '$(role "BR=1; m_bridge_set '{\"enabled\":true}'")' = '{ \"ok\": true }|commit;' ]"
+	check "role: a failed write gives the error and applies the old values, no reboot" sh -c "
+		echo '$(role "m_halfbridge_set '{\"enabled\":true}'" FAIL=1)' | grep -q 'broken.*|commit;apply wan:0;\$' &&
+		echo '$(role "m_bridge_set '{\"enabled\":true}'" FAIL=1)' | grep -q 'broken.*|commit;apply wan:0;'"
+	check "role: Mesh Node set or left writes the configuration and reboots; controller to disabled does not" sh -c "
+		[ '$(role "m_easymesh_set '{\"role\":\"agent\"}'")' = '{ \"ok\": true, \"rebooting\": true }|rtk-apply easymesh agent controller 0 norestart;commit;reboot;' ] &&
+		[ '$(role "m_easymesh_set '{\"role\":\"controller\"}'" MAP=2)' = '{ \"ok\": true, \"rebooting\": true }|DHCP_MODE=2;rtk-apply easymesh controller agent 0 norestart;commit;reboot;' ] &&
+		echo '$(role "m_easymesh_set '{\"role\":\"disabled\"}'")' | grep -q 'applied.*|rtk-apply easymesh disabled controller 0;\$'"
+	check "phone ports: two lines on the A1, one on the B1, the second line refused there" sh -c "
+		[ \"\$(echo '$(role m_voip_get FXS=2)' | cut -d'|' -f1 | grep -o '\"line\"' | wc -l)\" = 2 ] &&
+		[ \"\$(echo '$(role m_voip_get FXS=1)' | cut -d'|' -f1 | grep -o '\"line\"' | wc -l)\" = 1 ] &&
+		echo '$(role "m_voip_set '{\"values\":[[\"number\",\"1\",1,0]]}'" FXS=1)' | grep -q 'ok\": 0.*number.*|\$' &&
+		grep -qx DEVICE_FXS_PORTS=2 '$TOP/devices/dpn-fx3060v-a1/device.conf' &&
+		grep -qx DEVICE_FXS_PORTS=1 '$TOP/devices/dpn-fx3060v-b1/device.conf' &&
+		grep -q 'NIJIKA_FXS_PORTS=.\${DEVICE_FXS_PORTS' '$TOP/scripts/build-rootfs.sh'"
 	check "macbase_set: table replaced, MAC as 12 hex digits, InstanceNum kept / highest + 1, DHCP restart" is \
 		"$(mb '{"enable":1,"mac":"00d059c61243","ip":"192.168.0.100","inst":3},{"enable":0,"mac":"A4:83:E7:10:20:30","ip":"192.168.0.23","inst":0}')" \
 		'{ "ok": 2, "applied": [ "dhcp" ], "reboot_required": false }|del;del;0.macAddr=00d059c61243;0.ipAddr=192.168.0.100;0.Enabled=1;0.InstanceNum=3;1.macAddr=a483e7102030;1.ipAddr=192.168.0.23;1.Enabled=0;1.InstanceNum=4;apply dhcp;'

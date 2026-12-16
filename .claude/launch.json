@@ -32,6 +32,18 @@
         "PORT": "8082"
       },
       "port": 8082
+    },
+    {
+      "name": "luci-mock-b1",
+      "runtimeExecutable": "python3",
+      "runtimeArgs": [
+        "tools/luci-mock/server.py"
+      ],
+      "env": {
+        "MOCK_FXS": "1",
+        "PORT": "8083"
+      },
+      "port": 8083
     }
   ]
 }

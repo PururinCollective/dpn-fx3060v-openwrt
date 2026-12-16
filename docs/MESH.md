@@ -62,7 +62,7 @@ On the unit that becomes a mesh node, connected only to the PC:
 1. Quick Setup > Device Role: **Mesh Node (EasyMesh agent)**.
 2. Backhaul: **5 GHz** (the default) or 2.4 GHz. With a LAN cable to the
    controller, the wired backhaul is used instead.
-3. Save & Apply, and confirm. The WiFi restarts, the LAN becomes a DHCP
+3. Save & Apply, and confirm. The device reboots, the LAN becomes a DHCP
    client and the DHCP server of the node stops. LuCI is no longer reachable
    at `192.168.0.1` on this unit.
 
@@ -118,7 +118,8 @@ logread -e rtk-vendor
 1. Disconnect the mesh node from the controller LAN.
 2. Open LuCI of the node at the address the controller gave it, or connect
    the PC to the node and renew the PC address.
-3. Quick Setup > Device Role: **Router**, Save & Apply. The LAN returns to
+3. Quick Setup > Device Role: **Router**, Save & Apply. The device reboots
+   and the LAN returns to
    the router address of the node (`192.168.0.1` unless changed) and its
    DHCP server starts. The node becomes an EasyMesh controller of its own.
 4. Set the SSIDs and channels of the unit again: it keeps the ones the old

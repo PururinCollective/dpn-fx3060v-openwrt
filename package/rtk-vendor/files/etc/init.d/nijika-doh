@@ -34,8 +34,11 @@ start_service() {
 		procd_set_param stderr 1
 		procd_close_instance
 	else
-		# reload with DoH off: port 53 is free only once dnsproxy has exited
-		procd_kill "$(basename "${basescript:-$initscript}")"
+		# reload with DoH off: port 53 is free only once dnsproxy has exited.
+		# In a subshell: procd_kill clears the service data rc.common sends
+		# after start_service; without it the service has no reload trigger
+		# and DoH on in LuCI has no effect until a reboot
+		pidof dnsproxy >/dev/null && ( procd_kill "$(basename "${basescript:-$initscript}")" )
 	fi
 	/usr/libexec/rtk/doh-apply
 }

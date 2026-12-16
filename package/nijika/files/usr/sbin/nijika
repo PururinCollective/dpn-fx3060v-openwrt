@@ -678,47 +678,29 @@ nijika_doh() {
 # (/usr/lib/nijika/bridge.sh) or PPPoE Half-Bridge
 # (/usr/lib/nijika/halfbridge.sh). Mesh Node is set on Quick Setup or
 # Network > Wireless > EasyMesh.
+# A change is written, then the device reboots into the role (role_reboot).
+role_now() {
+	if bridge_on; then echo bridge; elif hb_on; then echo halfbridge; else echo router; fi
+}
+
 nijika_role() {
 	need_vendor
-	local rc
+	local rc=0 was
+	was=$(role_now)
 	case "$1" in
-		bridge)
-			bridge_enable
-			rc=$?
-			mib_commit
-			apply_run $BR_AREAS
-			/usr/libexec/rtk/bridge-isolate
-			bridge_services
-			[ $rc = 0 ] || die "$BR_ERR"
-			;;
-		halfbridge)
-			halfbridge_enable
-			rc=$?
-			mib_commit
-			apply_run $BR_AREAS
-			halfbridge_services
-			[ $rc = 0 ] || die "$BR_ERR"
-			;;
-		router)
-			if hb_on; then
-				halfbridge_disable
-				rc=$?
-				mib_commit
-				apply_run $BR_AREAS
-				halfbridge_services
-			else
-				bridge_disable
-				rc=$?
-				mib_commit
-				apply_run $BR_AREAS
-				/usr/libexec/rtk/bridge-isolate
-				bridge_services
-			fi
-			[ $rc = 0 ] || die "$BR_ERR"
-			;;
+		bridge) bridge_enable || rc=1 ;;
+		halfbridge) halfbridge_enable || rc=1 ;;
+		router) if hb_on; then halfbridge_disable || rc=1; else bridge_disable || rc=1; fi ;;
 		'') ;;
 		*) echo "usage: nijika role [router|bridge|halfbridge]"; return 1 ;;
 	esac
+	if [ $rc != 0 ]; then
+		# a WAN record taken down before the failed write comes up again
+		mib_commit
+		apply_run $BR_AREAS
+		/usr/libexec/rtk/bridge-isolate
+		die "$BR_ERR"
+	fi
 	if bridge_on; then
 		echo "Device role: Bridge Mode (PON_0 bridged to LAN1, WiFi off)"
 	elif hb_on; then
@@ -727,6 +709,11 @@ nijika_role() {
 		echo "Device role: Mesh Node (EasyMesh agent)"
 	else
 		echo "Device role: Router"
+	fi
+	if [ "$was" != "$(role_now)" ]; then
+		mib_commit
+		echo "The device reboots now to start in this role."
+		role_reboot
 	fi
 }
 
@@ -913,7 +900,8 @@ System
                                   by DHCPv6 prefix delegation, WiFi and
                                   IPv6 of LAN2-LAN4 off; router: the
                                   settings before Bridge Mode or PPPoE
-                                  Half-Bridge again
+                                  Half-Bridge again. A change reboots
+                                  the device
   halfbridge [subnet <A.B.C.D/N>|subnet none|lease <s>|ipv6 on|off|clear|--json]
                                   PPPoE Half-Bridge: status; routed subnet
                                   of the ISP (every address to LAN1, static

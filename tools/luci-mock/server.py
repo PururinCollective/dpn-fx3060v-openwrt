@@ -16,6 +16,7 @@ Views: /cgi-bin/luci/admin/status/overview and the paths of the menu.d files;
 Login page: /cgi-bin/luci/login (?error: failed login, ?notice: the notice of a
 build from a fork or a copy). MOCK_MESH=wifi or wired starts as a mesh node
 (EasyMesh agent) with that backhaul; MOCK_BRIDGE=1 starts in Bridge Mode,
+MOCK_FXS=1 has one phone port (B1; default 2, A1),
 MOCK_HALFBRIDGE=1 in PPPoE Half-Bridge (=subnet: with a routed /29). LUCI_THEME=footstrap (default) or bootstrap picks
 the page chrome. Footstrap pages are its real templates, without the ucode: the
 statements are left out, a table below answers the conditions and values.
@@ -45,6 +46,8 @@ HTDOCS = [CACHE] + sorted(os.path.join(TOP, 'package', p, 'htdocs') for p in os.
 VIEWS = ['status', 'quicksetup', 'wan', 'lan', 'wlan', 'portfw', 'dmz', 'qos', 'voip', 'upnp', 'ddns', 'dns', 'wireguard', 'gpon', 'provision', 'identity', 'mib', 'firmware', 'settings']
 OVERVIEW_DROPPED = ('29_ports.js', '30_network.js', '40_dhcp.js', '50_dsl.js', '60_wifi.js')   # scripts/assemble.sh
 BOOT = time.time()
+FXS_PORTS = int(os.environ.get('MOCK_FXS', '2'))
+REBOOT = [0.0]   # time of a role change: the ping image fails from 4 s to 14 s after it, as in a reboot
 MACBASE = [{'macAddr': '00d059c61243', 'ipAddr': '192.168.0.100', 'Enabled': '1', 'InstanceNum': '1'},
            {'macAddr': '021122334455', 'ipAddr': '192.168.0.101', 'Enabled': '0', 'InstanceNum': '2'}]
 
@@ -101,7 +104,7 @@ DATA = {
                  {'radio': 1, 'band': '2g', 'ssid': 'NijikaWrt 2.4GHz', 'key': 'nijika-sample', 'enabled': True}],
         'voip': [{'line': 0, 'enable': True, 'addr': 'sip.example.net', 'port': '5060', 'domain': 'example.net', 'number': '0312345678',
                   'login': '0312345678', 'password': 'secret', 'display': 'Home'},
-                 {'line': 1, 'enable': False, 'addr': '', 'port': '5060', 'domain': '', 'number': '', 'login': '', 'password': '', 'display': ''}],
+                 {'line': 1, 'enable': False, 'addr': '', 'port': '5060', 'domain': '', 'number': '', 'login': '', 'password': '', 'display': ''}][:FXS_PORTS],
         # Same layout as a TM Unifi unit: Internet PPPoE, IPTV bridge, voice, TR-069.
         'wan': {'table': 'ATM_VC_TBL', 'num': 4, 'records': [
             {'ifIndex': '65536', 'ChannelMode': '2', 'applicationtype': '2', 'vlan': '1', 'vid': '500', 'vprio': '0', 'MTU': '1492', 'pppUser': 'user@unifi', 'pppPasswd': 'secret', 'WanName': ''},
@@ -161,7 +164,7 @@ def nijika_call(method, args):
                     'number': '0312345678' if chid == 0 else '', 'login_id': '0312345678@ims.tm.com.my' if chid == 0 else '',
                     'password': 'mock' if chid == 0 else '', 'addr': 'ims.tm.com.my' if p == 0 else '',
                     'port': '5060', 'domain_name': 'ims.tm.com.my' if p == 0 else ''}
-        return {'lines': [{'line': c, 'proxies': [proxy(c, 0), proxy(c, 1)]} for c in (0, 1)]}
+        return {'lines': [{'line': c, 'proxies': [proxy(c, 0), proxy(c, 1)]} for c in range(FXS_PORTS)]}
     if method == 'voip_set':
         return {'ok': len(args.get('values', [])), 'failed': [], 'applied': ['voip'], 'reboot_required': False}
     if method == 'wan_delete':
@@ -273,7 +276,8 @@ def nijika_call(method, args):
             return {'error': 'the EasyMesh agent role (Mesh Node) is set: set the Router role first'}
         UCI['nijika'].setdefault('bridge', {'.type': 'bridge', '.name': 'bridge', '.anonymous': False})
         UCI['nijika']['bridge']['enabled'] = '1' if args.get('enabled') else '0'
-        return {'ok': True, 'applied': ['wanmode:0', 'wan:0', 'wan:1', 'ipv6lan', 'wlan'], 'reboot_required': False}
+        REBOOT[0] = time.time()
+        return {'ok': True, 'rebooting': True}
     if method == 'halfbridge_get':
         return halfbridge_status()
     if method == 'halfbridge_set':
@@ -299,7 +303,8 @@ def nijika_call(method, args):
             if args['enabled'] and UCI['rtk']['mib'].get('_role') == 'agent':
                 return {'error': 'the EasyMesh agent role (Mesh Node) is set: set the Router role first'}
             hb['enabled'] = '1' if args['enabled'] else '0'
-            return {'ok': True, 'applied': ['wan:0', 'wan:1', 'ipv6lan', 'wlan'], 'reboot_required': False}
+            REBOOT[0] = time.time()
+            return {'ok': True, 'rebooting': True}
         return {'ok': True}
     if method == 'halfbridge_clear':
         HB_PINS.clear()
@@ -312,6 +317,7 @@ def nijika_call(method, args):
         # as rpcd: an agent's LAN is a DHCP client (DHCP_MODE 3); from agent
         # to another role the DHCP server comes back (DHCP_MODE 2)
         mib = UCI['rtk']['mib']
+        change = (args.get('role') == 'agent') != (mib.get('_role') == 'agent')
         if args.get('role') == 'agent':
             mib['DHCP_MODE'] = '3'
         elif mib.get('_role') == 'agent' and mib.get('DHCP_MODE') == '3':
@@ -319,7 +325,9 @@ def nijika_call(method, args):
         UCI['rtk']['mib']['_role'] = args.get('role')
         UCI['nijika']['vendor']['easymesh'] = args.get('role')
         UCI['rtk']['mib']['_backhaul'] = '0' if args.get('role') == 'agent' and args.get('backhaul') == '3' else args.get('backhaul', '0')
-        return {'ok': True, 'applied': ['wlan', 'lan'] if args.get('role') == 'agent' else ['wlan'], 'reboot_required': False}
+        if change:
+            REBOOT[0] = time.time()
+        return {'ok': True, 'rebooting': True} if change else {'ok': True, 'applied': ['wlan'], 'reboot_required': False}
     if method == 'easymesh_pair':
         return {'ok': True}
     if method == 'mesh_status':
@@ -791,6 +799,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
     def do_GET(self):
         path = self.path.split('?')[0]
+        if path.endswith('/icons/loading.svg') and 4 < time.time() - REBOOT[0] < 14:
+            return self.send_error(503)
         if path == '/':
             links = '<li><a href="/cgi-bin/luci/admin/status/overview">overview</a></li>'
             links += ''.join('<li><a href="/cgi-bin/luci/admin/nijika/%s">%s</a></li>' % (v, v) for v in VIEWS)

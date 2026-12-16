@@ -27,13 +27,14 @@
  * and the delegated IPv6 prefix by DHCPv6; WiFi and the LAN IPv6 servers
  * are off, its routed subnet, lease time and IPv6 setting are on Network >
  * PPPoE Half-Bridge. Router restores the settings from
- * before Bridge Mode or PPPoE Half-Bridge. A role change is applied on its
- * own; the other sections are saved when the role stays.
+ * before Bridge Mode or PPPoE Half-Bridge. A role change is saved on its own
+ * and reboots the device (role_reboot); the other sections are saved when the
+ * role stays.
  *
  * The menu follows PPPoE Half-Bridge (menu.d depends on
  * nijika.halfbridge.enabled): Network > PPPoE Half-Bridge is shown in that
  * role only, and Wireless, Port Forwarding, DMZ, UPnP, DDNS, Secure DNS and
- * WireGuard are not shown in it. The page is loaded again after the change.
+ * WireGuard are not shown in it. The page is loaded again after the reboot.
  */
 
 /* EasyMesh role, Bridge Mode and PPPoE Half-Bridge -> device role */
@@ -52,25 +53,6 @@ function sansList(tag, items) {
 	return E(tag, { 'style': 'margin:0 0 0 1.5em;' + font }, items.map(function(t) {
 		return E('li', { 'style': font }, t);
 	})).outerHTML;
-}
-
-/* PPPoE Half-Bridge set or left: LuCI keeps the menu in the browser. Drop it
- * and load the page again once the device answers, with the menu and the
- * sections of the new role. */
-function reloadForRole(text) {
-	ui.menu.flushCache();
-	ui.showModal(_('Device Role'), [
-		E('p', {}, text),
-		E('p', { 'class': 'spinning' }, _('The page is loaded again when the device answers.'))
-	]);
-	var probe = function() {
-		fetch(L.resource('icons/loading.svg') + '?' + Date.now(), { cache: 'no-store' }).then(function() {
-			location.reload();
-		}, function() {
-			window.setTimeout(probe, 2000);
-		});
-	};
-	window.setTimeout(probe, 6000);
 }
 
 /* the sections of the current role: hidden while another role is selected */
@@ -160,7 +142,7 @@ return view.extend({
 
 		/* Device role */
 		s = m.section(form.NamedSection, 'role', 'role', _('Device Role'),
-			_('Router: the device connects to the Internet over PON and serves the LAN (DHCP server). Bridge Mode: the Internet connection PON_0 is bridged to LAN1, and the router connected to LAN1 connects to the ISP (PPPoE login on that router). PPPoE Half-Bridge: the device keeps the PPPoE connection PON_0 with its hardware acceleration and gives the PPPoE address to the router connected to LAN1 by DHCP. Mesh Node: the device is an EasyMesh agent (satellite) of another router, the EasyMesh controller. Its LAN is a DHCP client of the controller LAN, and the controller sets its SSIDs, security and channels.'));
+			_('A change of the device role reboots the device. Router: the device connects to the Internet over PON and serves the LAN (DHCP server). Bridge Mode: the Internet connection PON_0 is bridged to LAN1, and the router connected to LAN1 connects to the ISP (PPPoE login on that router). PPPoE Half-Bridge: the device keeps the PPPoE connection PON_0 with its hardware acceleration and gives the PPPoE address to the router connected to LAN1 by DHCP. Mesh Node: the device is an EasyMesh agent (satellite) of another router, the EasyMesh controller. Its LAN is a DHCP client of the controller LAN, and the controller sets its SSIDs, security and channels.'));
 		o = s.option(form.ListValue, 'role', _('Device role'));
 		o.value('router', _('Router'));
 		if (!node && !half)
@@ -388,22 +370,29 @@ return view.extend({
 	 * from Bridge Mode: rpcd bridge_set. PPPoE Half-Bridge and Router from
 	 * PPPoE Half-Bridge: rpcd halfbridge_set. */
 	applyRole: function(want, backhaul) {
-		var cur = deviceRole(this.em, this.br, this.hb), em = this.em || {}, addr = this.lanAddr;
+		var cur = deviceRole(this.em, this.br, this.hb), em = this.em || {}, addr = this.lanAddr,
+		    /* where the device can answer after the reboot: on LAN1 the
+		     * address changes with PPPoE Half-Bridge */
+		    hosts = [ location.host ];
+		[ addr, want == 'halfbridge' ? (this.hb || {}).address : null ].forEach(function(h) {
+			if (h && hosts.indexOf(h) < 0)
+				hosts.push(h);
+		});
 
 		if (want == 'halfbridge' || cur == 'halfbridge') {
 			if (want == cur)
 				return Promise.resolve({ ok: true, same: true });
 			if (want == 'halfbridge' &&
-			    !confirm(_('PON_0 stays PPPoE without NAT, and its PPPoE address is given to the router on LAN1. This device has no IPv4 Internet connection of its own, and its WiFi is switched off. Connect the WAN port of the router to LAN1 and set it to DHCP; this page stays at %s on LAN2-LAN4. Continue?').format(addr || '?')))
+			    !confirm(_('PON_0 stays PPPoE without NAT, and its PPPoE address is given to the router on LAN1. This device has no IPv4 Internet connection of its own, and its WiFi is switched off. Connect the WAN port of the router to LAN1 and set it to DHCP; this page stays at %s on LAN2-LAN4. The device reboots. Continue?').format(addr || '?')))
 				return Promise.resolve(null);
 			if (want == 'router' &&
-			    !confirm(_('PON_0, the port mapping, WiFi and the LAN IPv6 servers return to the settings from before PPPoE Half-Bridge, LAN1 returns to the LAN of this device, and this device connects to the Internet again. Disconnect the router from LAN1 first. Continue?')))
+			    !confirm(_('PON_0, the port mapping, WiFi and the LAN IPv6 servers return to the settings from before PPPoE Half-Bridge, LAN1 returns to the LAN of this device, and this device connects to the Internet again. Disconnect the router from LAN1 first. The device reboots. Continue?')))
 				return Promise.resolve(null);
 			return nc.callHalfbridgeSet(want == 'halfbridge').then(function(res) {
 				if (res && res.ok)
-					reloadForRole(want == 'halfbridge' ?
-						_('Device role set to PPPoE Half-Bridge; the WAN connection and WiFi restart. The PPPoE address is given to the router on LAN1 once the PPPoE connection is up.') :
-						_('Device role set to Router; the WAN connection and WiFi restart.'));
+					nc.roleReboot(want == 'halfbridge' ?
+						_('Device role set to PPPoE Half-Bridge. The PPPoE address is given to the router on LAN1 once the PPPoE connection is up.') :
+						_('Device role set to Router.'), hosts);
 				return res;
 			});
 		}
@@ -412,16 +401,16 @@ return view.extend({
 			if (want == cur)
 				return Promise.resolve({ ok: true, same: true });
 			if (want == 'bridge' &&
-			    !confirm(_('PON_0 becomes a bridged connection on LAN1 and the Internet connection of this device stops. WiFi of this device is switched off. Connect the router to LAN1; this page stays at %s on LAN2-LAN4. Continue?').format(addr || '?')))
+			    !confirm(_('PON_0 becomes a bridged connection on LAN1 and the Internet connection of this device stops. WiFi of this device is switched off. Connect the router to LAN1; this page stays at %s on LAN2-LAN4. The device reboots. Continue?').format(addr || '?')))
 				return Promise.resolve(null);
 			if (want == 'router' &&
-			    !confirm(_('PON_0, the port mapping, WiFi and the LAN IPv6 servers return to the settings from before Bridge Mode, and this device connects to the Internet again. Disconnect the router from LAN1 first. Continue?')))
+			    !confirm(_('PON_0, the port mapping, WiFi and the LAN IPv6 servers return to the settings from before Bridge Mode, and this device connects to the Internet again. Disconnect the router from LAN1 first. The device reboots. Continue?')))
 				return Promise.resolve(null);
 			return nc.callBridgeSet(want == 'bridge').then(function(res) {
 				if (res && res.ok)
-					ui.addNotification(null, E('p', want == 'bridge' ?
-						_('Device role set to Bridge Mode; the WAN connection and WiFi restart. PON_0 is available on LAN1.') :
-						_('Device role set to Router; the WAN connection and WiFi restart.')), 'info');
+					nc.roleReboot(want == 'bridge' ?
+						_('Device role set to Bridge Mode. PON_0 is available on LAN1 after the reboot.') :
+						_('Device role set to Router.'), hosts);
 				return res;
 			});
 		}
@@ -430,21 +419,22 @@ return view.extend({
 			if (cur == 'node' && backhaul == em.backhaul)
 				return Promise.resolve({ ok: true, same: true });
 			if (cur != 'node' &&
-			    !confirm(_('The LAN of this unit becomes a DHCP client and its DHCP server stops; the address of this unit changes. Continue?')))
+			    !confirm(_('The LAN of this unit becomes a DHCP client and its DHCP server stops; the address of this unit changes. The device reboots. Continue?')))
 				return Promise.resolve(null);
 			return nc.callEasymeshSet('agent', backhaul, '').then(function(res) {
-				if (res && res.ok)
-					ui.addNotification(null, E('p', cur == 'node' ? _('Backhaul changed; WiFi restarts.') :
-						_('Device role set to Mesh Node; WiFi restarts and the LAN becomes a DHCP client. Open LuCI at the address the controller gives this unit (Network > LAN, DHCP lease on the controller).')), 'info');
+				if (res && res.ok && res.rebooting)
+					nc.roleReboot(_('Device role set to Mesh Node. The device reboots and its LAN becomes a DHCP client: open LuCI at the address the controller gives this unit (Network > LAN, DHCP lease on the controller).'), []);
+				else if (res && res.ok)
+					ui.addNotification(null, E('p', _('Backhaul changed; WiFi restarts.')), 'info');
 				return res;
 			});
 		}
 
-		if (!confirm(_('The LAN of this unit returns to the router address %s and its DHCP server starts. Disconnect it from the controller LAN first. Continue?').format(addr || '?')))
+		if (!confirm(_('The LAN of this unit returns to the router address %s and its DHCP server starts. Disconnect it from the controller LAN first. The device reboots. Continue?').format(addr || '?')))
 			return Promise.resolve(null);
 		return nc.callEasymeshSet('controller', /^[01]$/.test(em.backhaul) ? em.backhaul : '0', '').then(function(res) {
 			if (res && res.ok)
-				ui.addNotification(null, E('p', _('Device role set to Router; WiFi restarts. Open LuCI at %s.').format(addr || '?')), 'info');
+				nc.roleReboot(_('Device role set to Router. LuCI is at %s after the reboot.').format(addr || '?'), addr ? [ addr ] : [ location.host ]);
 			return res;
 		});
 	},

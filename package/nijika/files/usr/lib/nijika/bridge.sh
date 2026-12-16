@@ -27,13 +27,13 @@
 # DNS, DDNS and WireGuard do not start (bridge_on in their init scripts).
 #
 #   bridge_enable / bridge_disable   write the configuration; the caller
-#                                    commits and applies BR_AREAS, then
-#                                    calls bridge_services. Return 1 with
-#                                    BR_ERR on an error.
+#                                    commits (mib_commit) and reboots
+#                                    (role_reboot). Return 1 with BR_ERR
+#                                    on an error: the caller applies
+#                                    BR_AREAS, no reboot.
 
 BRIDGE_WAN=0
 BRIDGE_PORT=1	# itfGroup bit of LAN1 (stock PMAP_*: LAN1..LAN4 = bits 0..3)
-BRIDGE_SERVICES="nijika-doh nijika-ddns nijika-wireguard"
 
 bridge_on() {
 	[ "$(uci -q get nijika.bridge.enabled)" = 1 ]
@@ -148,13 +148,12 @@ bridge_disable() {
 	logger -t nijika "Device role: Router (PON_0 settings restored)"
 }
 
-# restart the services that need an Internet connection of this device:
-# their init scripts check bridge_on
-bridge_services() {
-	local s
-	for s in $BRIDGE_SERVICES; do
-		[ -x "/etc/init.d/$s" ] || continue
-		"/etc/init.d/$s" enabled || continue
-		"/etc/init.d/$s" restart >/dev/null 2>&1
-	done
+# role_reboot [SECONDS]: every change of the Device Role (Router, Bridge Mode,
+# PPPoE Half-Bridge, Mesh Node) ends with a reboot: WAN, LAN ports, WiFi and
+# the services start in the new role. The caller has committed the
+# configuration. The delay lets the reply reach the browser or the terminal;
+# vendor-shutdown releases the remaining WAN sessions.
+role_reboot() {
+	logger -t nijika "Device role changed: reboot"
+	( sleep "${1:-2}"; reboot ) </dev/null >/dev/null 2>&1 &
 }

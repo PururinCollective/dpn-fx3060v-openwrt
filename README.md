@@ -47,7 +47,8 @@ driving PON, OMCI, WAN, WiFi and VoIP from the existing configuration (MIB).
   untouched in a chroot at `/rtk`.
 * **Stock GUI pages in LuCI**: PON WAN, LAN and DHCP, Port Forwarding and DMZ,
   QoS, Wireless (EasyMesh), VoIP, UPnP, PON Authentication, ONT Status, OLT
-  Provision, Quick Setup. Changes are applied at once, as on the stock GUI.
+  Provision, Quick Setup. Changes are applied at once, as on the stock GUI; a
+  change of the device role reboots the device.
 * **Secure DNS** (DNS over HTTPS on by default), **Dynamic DNS**,
   **WireGuard**, **LLDP and MNDP** neighbor discovery.
 * **Vendor management off**: no vendor cloud agent, TR-069 and SNMP off, the

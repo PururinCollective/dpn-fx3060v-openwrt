@@ -11,7 +11,7 @@ NijikaWrt builds for: the A1 and the B1.
 | PON | GPON, Semtech GN25L95 BOSA |
 | LAN | 4× GbE (internal PHYs on switch ports 0-3), USB |
 | WiFi | Realtek AX (rtw/PHL driver), 2.4 + 5 GHz |
-| VoIP | 2× FXS (Si3228x) |
+| VoIP | A1: 2× FXS (Si3228x). B1: 1× FXS (DUSLIC XS, DXS101) |
 | Boot | ATF BL1/BL2/BL31 -> U-Boot 2020.01, dual bank (`sw_commit`, `sw_tryactive`) |
 | Console | ttyS0 115200 8N1 |
 

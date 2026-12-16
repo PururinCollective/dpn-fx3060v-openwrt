@@ -105,8 +105,8 @@ limitations of stage 1.
     agent role makes a spare unit a mesh node of another controller; a LAN
     cable between a LAN port of each unit is the wired backhaul (EasyMesh
     over Ethernet, not yet tested on hardware).
-  * Services > VoIP: SIP accounts of both phone ports (a tab each), primary
-    and backup proxy.
+  * Services > VoIP: SIP accounts of the phone ports on the case (A1: two, a
+    tab each; B1: one), primary and backup proxy.
   * Services > UPnP: the stock UPnP page (on/off, the WAN connection it
     serves) and its current port forwarding table.
   * Services > DDNS: see above; status per entry, *Update now*.
@@ -176,7 +176,12 @@ limitations of stage 1.
 * **Quick Setup** (top menu, next to Log out): device role (Router, Bridge
   Mode, PPPoE Half-Bridge or Mesh Node, [docs/MESH.md](MESH.md)), GPON
   serial, PLOAM, LOID, PPPoE WAN (VLAN, priority, MTU, ISP presets), WiFi
-  2.4/5 GHz, VoIP lines 1/2.
+  2.4/5 GHz, the VoIP lines of the phone ports (A1: two, B1: one). A change
+  of the device role (here, with `nijika role`, or the EasyMesh agent role on
+  Network > Wireless) is saved and reboots the device: WAN, LAN ports, WiFi
+  and the services start in the new role. The other settings are applied
+  without a reboot. When the role cannot be saved, the settings before are
+  written back and the device does not reboot.
 * **Bridge Mode** (Quick Setup > Device Role, `nijika role bridge`): the
   Internet connection PON_0 becomes a bridged Ethernet connection on LAN1,
   untagged, for a router of the user that connects to the ISP itself
@@ -233,7 +238,7 @@ limitations of stage 1.
   * LuCI menu: Network > PPPoE Half-Bridge is shown in this role only.
     Wireless, Port Forwarding, DMZ, UPnP, DDNS, Secure DNS and WireGuard
     have no function in it and are not shown. Quick Setup loads the page
-    again after the role change; after `nijika role` on the CLI, log out of
+    again after the reboot; after `nijika role` on the CLI, log out of
     LuCI and log in again (the browser keeps the menu).
   * Router writes back the values from before PPPoE Half-Bridge
     (`nijika.halfbridge.router`). Needs PON_0 as PPPoE. Not from Bridge
