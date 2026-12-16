@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// SPDX-FileCopyrightText: 2026 Anime4000
+// SPDX-FileContributor: Anime4000
+// SPDX-FileContributor: Claude (Anthropic)
 
 /*
  * NijikaWrt PPPoE Half-Bridge.
+ * Credits are required: copies and modified versions keep the copyright
+ * and contributor lines above (GPL-2.0, section 1).
+ *
  * IPv6 of LAN1: router advertisements (RFC 4861) and a DHCPv6 server for
  * prefix delegation (RFC 8415, IA_PD) that gives the prefix this device
  * has from the ISP, or parts of it, to the routers on LAN1. Each delegated

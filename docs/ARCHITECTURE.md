@@ -460,10 +460,12 @@ ruleset has no NAT for it.
   mapping marks do the same; `ip rule ... to <address|subnet> lookup main
   pref 27000` sends traffic to the addresses of LAN1 by the main table
   ahead of these rules. LAN1 (the bridge port
-  of `NIJIKA_LAN_PORTS`, `eth0.2.0` on the A1) leaves `br0` and gets
+  of `NIJIKA_LAN_PORTS`, `eth0.2.0` on the A1 and B1) leaves `br0` and gets
   `198.51.100.1/32`, proxy ARP, no ICMP redirects, routes for the PPPoE address
   and the routed subnet, and its switch port on (`diag rt_port set port 0
-  state enable`).
+  state enable`). At boot the service waits until the stock stack has put this
+  port in `br0`: `eth0.2` exists before it, and with `eth0.2` in use LAN1 would
+  stay in `br0` next to the service (seen on the B1).
 * `nbdhcpd` gives each router a /32 address with the router option and the
   classless static routes (options 121 and 249: `198.51.100.1/32` on the link,
   the default route through it), the PPP MTU (option 26) and the DNS

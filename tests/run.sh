@@ -1250,6 +1250,22 @@ EOF
 		skp "ppp address swap" "no ip or user namespaces"
 	fi
 
+	# LAN1 at boot: the bridge port eth0.2.0 appears after eth0.2
+	{
+		echo "NIJIKA_LAN_PORTS='eth0.2=LAN1 eth0.3=LAN2'"
+		sed -n '/^lan1_dev() {/,/^}/p;/^lan1_br() {/,/^}/p;/^lan1_if() {/,/^}/p' "$HBX" | sed "s#/sys/class/net/#$D/lan1/#g"
+		echo "PORT='' n=0; sleep() { [ \$n = 3 ] && mkdir -p '$D/lan1/br0/brif/eth0.2.0'; :; }"
+		sed -n '/^	if \[ -z "\$PORT" \] && lan1_dev/,/^	fi/p' "$HBX"
+		echo 'echo "$PORT $n"'
+	} > "$D/lan1.sh"
+	rm -rf "$D/lan1"; mkdir -p "$D/lan1/br0/brif/eth0.3.0" "$D/lan1/eth0.2"
+	check "LAN1 at boot: waits for the bridge port of the stock stack, not the device under it" sh -c "
+		[ \"\$('$BB' sh '$D/lan1.sh')\" = 'eth0.2.0 0' ]"
+	rm -rf "$D/lan1/br0/brif/eth0.2.0"
+	sed -i 's/\[ \$n = 3 \]/false/' "$D/lan1.sh"
+	check "LAN1 at boot: not in br0 after 60 s gives the device" sh -c "
+		[ \"\$('$BB' sh '$D/lan1.sh')\" = 'eth0.2 0' ]"
+
 	check "services: Secure DNS, DDNS and WireGuard do not run in PPPoE Half-Bridge" sh -c "
 		grep -q 'hb halfbridge enabled' '$TOP/package/rtk-vendor/files/etc/init.d/nijika-doh' &&
 		grep -q 'hb halfbridge enabled' '$TOP/package/rtk-vendor/files/usr/libexec/rtk/doh-apply' &&

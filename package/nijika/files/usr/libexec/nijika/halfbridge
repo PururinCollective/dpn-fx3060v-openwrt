@@ -124,17 +124,30 @@ ppp_if() {
 	[ "$u" != 255 ] && echo "ppp$u"
 }
 
-# LAN1 as the stock stack names its bridge port (eth0.2 -> eth0.2.0)
-lan1_if() {
-	local lan="" p
+# LAN1 in the device profile (eth0.2)
+lan1_dev() {
+	local p
 	for p in $NIJIKA_LAN_PORTS; do
-		[ "${p#*=}" = LAN1 ] && lan=${p%%=*}
+		[ "${p#*=}" = LAN1 ] && { echo "${p%%=*}"; return 0; }
 	done
-	[ -n "$lan" ] || return 1
+	return 1
+}
+
+# LAN1 as the port of br0 the stock stack makes (eth0.2 -> eth0.2.0)
+lan1_br() {
+	local lan p
+	lan=$(lan1_dev) || return 1
 	for p in /sys/class/net/br0/brif/*; do
 		p=${p##*/}
 		case "$p" in "$lan"|"$lan".*) echo "$p"; return 0 ;; esac
 	done
+	return 1
+}
+
+lan1_if() {
+	local lan
+	lan=$(lan1_dev) || return 1
+	lan1_br && return 0
 	[ -d "/sys/class/net/$lan.0" ] && { echo "$lan.0"; return 0; }
 	[ -d "/sys/class/net/$lan" ] && { echo "$lan"; return 0; }
 	return 1
@@ -662,7 +675,17 @@ run() {
 		log "PON_0 has no PPP interface (not PPPoE): nothing to do"
 		idle
 	fi
-	[ -n "$PORT" ] || PORT=$(lan1_if)
+	# At boot the stock stack makes eth0.2.0 and puts it in br0 some seconds
+	# after its start-up file: the device found before that is eth0.2, and
+	# LAN1 would stay in br0 next to it
+	if [ -z "$PORT" ] && lan1_dev >/dev/null; then
+		while [ $n -lt 60 ] && ! lan1_br >/dev/null; do
+			sleep 1
+			n=$((n + 1))
+		done
+		n=0
+		PORT=$(lan1_if)
+	fi
 	if [ -z "$PORT" ]; then
 		log "LAN1 not found in the device profile (NIJIKA_LAN_PORTS)"
 		idle
@@ -710,8 +733,8 @@ run() {
 				v6_sync
 			fi
 		fi
-		[ "$ST" = down ] && [ $((n % 5)) = 0 ] && [ -e "/sys/class/net/br0/brif/$PORT" ] &&
-			ip link set dev "$PORT" nomaster
+		# the stock stack may put LAN1 back in br0 (a WAN or LAN change)
+		[ -e "/sys/class/net/br0/brif/$PORT" ] && ip link set dev "$PORT" nomaster
 		[ "$cmd" = clear ] && do_clear
 		[ $((n % 30)) = 0 ] && hook
 		n=$((n + 1))

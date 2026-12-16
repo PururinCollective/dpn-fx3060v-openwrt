@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-only
+// SPDX-FileCopyrightText: 2026 Anime4000
+// SPDX-FileContributor: Anime4000
+// SPDX-FileContributor: Claude (Anthropic)
 
 /*
  * NijikaWrt PPPoE Half-Bridge.
+ * Credits are required: copies and modified versions keep the copyright
+ * and contributor lines above (GPL-2.0, section 1).
+ *
  * DHCP server of LAN1: gives the PPPoE address, and the addresses of a
  * routed subnet, to the routers on LAN1 as /32 addresses with the gateway
  * of this device (198.51.100.1), with the classless static routes (options
