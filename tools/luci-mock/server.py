@@ -297,6 +297,8 @@ def nijika_call(method, args):
             hb['lease_time'] = str(args['lease_time'])
         if 'ipv6' in args:
             hb['ipv6'] = '1' if args['ipv6'] else '0'
+        if 'reconfigure' in args:
+            hb['reconfigure'] = '1' if args['reconfigure'] else '0'
         if 'enabled' in args:
             if args['enabled'] and bridge_on():
                 return {'error': 'Bridge Mode is set: set the Router role first'}
@@ -418,7 +420,7 @@ def halfbridge_status():
             'subnet_config': sub, 'subnet': sub if sub and not err else '', 'subnet_error': err,
             'subnet_warning': '', 'lease_time': int(hb.get('lease_time', '300')), 'dhcp_running': on,
             'pool': pool if on else [], 'leases': leases,
-            'ipv6': v6, 'ipv6_prefix': '2001:db8:100::/56' if on and v6 else '', 'ipv6_length': dlen if on and v6 else 0,
+            'reconfigure': hb.get('reconfigure', '0') == '1', 'ipv6': v6, 'ipv6_prefix': '2001:db8:100::/56' if on and v6 else '', 'ipv6_length': dlen if on and v6 else 0,
             'ipv6_gateway': 'fe80::1', 'dhcp6_running': on and v6, 'leases6': leases6}
 
 

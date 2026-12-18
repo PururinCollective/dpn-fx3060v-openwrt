@@ -15,7 +15,8 @@
  *
  *   nbdhcpd -i <ifname> -s <server address> -a <address> [-a ...]
  *           [-t <lease seconds>] [-d <dns server> ...] [-m <mtu>]
- *           [-l <lease file>] [-p <pin file>] [-P] [-v]
+ *           [-l <lease file>] [-p <pin file>] [-P]
+ *           [-r <key file> [-f <MAC>=<address> ...]] [-v]
  *
  * The addresses are given in the order of -a. -P: the first address a
  * client (MAC address) is given stays its address (static lease) for as
@@ -25,6 +26,19 @@
  *   <expiry, epoch seconds, 0: none> <MAC> <address> <static 0|1> <host name>
  * It is read at start, so a restart keeps the leases. No relay agent
  * (giaddr) support: the routers are on LAN1.
+ *
+ * -r: Reconfigure (nijika.halfbridge.reconfigure). A client that asks for it
+ * (option 145, Forcerenew Nonce Protocol Capable, RFC 6704) gets option 145
+ * in the DHCPOFFER, and in each DHCPACK option 145 and its nonce (option 90,
+ * the same nonce each time). The nonces are in the key file (nbreconf.h).
+ * A DHCPDISCOVER without option 145 drops the nonce of that client: it does
+ * not accept FORCERENEW any more. -f: the address a client had before, which
+ * this server does not give any more (a new PPPoE address): a DHCPFORCERENEW
+ * (RFC 3203) to that address at 0, 2 and 6 s after the start, signed with
+ * HMAC-MD5 and the nonce of the client, until the client is heard. Its
+ * renewal of the old address gets a DHCPNAK, and it asks anew. A client
+ * without a nonce gets no FORCERENEW: one without authentication is not
+ * allowed (RFC 3203 section 4); the service takes LAN1 off and on instead.
  */
 
 #define _GNU_SOURCE
@@ -32,6 +46,7 @@
 #include <errno.h>
 #include <net/if.h>
 #include <netinet/in.h>
+#include <poll.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdint.h>
@@ -44,16 +59,32 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "nbreconf.h"
+
 #define MAX_POOL	300
 #define MAX_DNS		4
 #define OFFER_HOLD	30		/* seconds an offered address waits for the request */
 #define PKT_MAX		1500
 #define BOOTP_MIN	300
 #define DHCP_COOKIE	0x63825363u
+#define MAX_RENEW	16
+#define O_AUTH		90
+#define O_NONCE_CAPABLE	145
 
 enum {
 	DHCPDISCOVER = 1, DHCPOFFER, DHCPREQUEST, DHCPDECLINE,
-	DHCPACK, DHCPNAK, DHCPRELEASE, DHCPINFORM
+	DHCPACK, DHCPNAK, DHCPRELEASE, DHCPINFORM, DHCPFORCERENEW
+};
+
+/* the seconds after the start of a DHCPFORCERENEW and its repeats */
+static const int renew_at[] = { 0, 2, 6 };
+
+/* a client that had an address this server does not give any more (-f) */
+struct renew {
+	uint8_t mac[6];
+	uint32_t ip;			/* the old address, network order */
+	int sent;			/* FORCERENEW messages sent */
+	int heard;			/* a DISCOVER or REQUEST of the client since the start */
 };
 
 struct slot {
@@ -73,6 +104,10 @@ static int ndns, mtu;
 static unsigned lease_time = 300;
 static const char *ifname, *lease_file, *pin_file;
 static int autopin, verbose;
+static const char *key_file;		/* -r: Reconfigure on */
+static struct renew renew[MAX_RENEW];
+static int nrenew;
+static time_t started;
 static volatile sig_atomic_t stop;
 
 static void logmsg(int prio, const char *fmt, ...)
@@ -373,7 +408,8 @@ static uint8_t *put32(uint8_t *o, int code, uint32_t v)
 	return put(o, code, 4, &v);
 }
 
-static void reply(int fd, const struct dhcp_pkt *req, int type, uint32_t yiaddr, unsigned lease)
+/* nonce: the client asked for the nonce of RFC 6704 (Reconfigure on) */
+static void reply(int fd, const struct dhcp_pkt *req, int type, uint32_t yiaddr, unsigned lease, int nonce)
 {
 	struct dhcp_pkt r;
 	struct sockaddr_in to = { .sin_family = AF_INET, .sin_port = htons(68) };
@@ -417,7 +453,23 @@ static void reply(int fd, const struct dhcp_pkt *req, int type, uint32_t yiaddr,
 		memcpy(cr + 10, &server_ip, 4);
 		o = put(o, 121, 14, cr);
 		o = put(o, 249, 14, cr);
+		/* RFC 6704: option 145 in the offer, and the nonce in the
+		 * acknowledgement (option 145 again, as RouterOS does) */
+		if (nonce && (type == DHCPOFFER || (type == DHCPACK && yiaddr))) {
+			uint8_t cap = RECONF_AUTH_KEY, auth[RECONF_AUTH_LEN];
+			char mb[18];
+			const uint8_t *k = NULL;
+
+			if (type == DHCPACK && !(k = reconf_key_make(mac_str(req->chaddr, mb))))
+				goto end;
+			o = put(o, O_NONCE_CAPABLE, 1, &cap);
+			if (k) {
+				reconf_auth(auth, RECONF_AUTH_KEY, k);
+				o = put(o, O_AUTH, RECONF_AUTH_LEN, auth);
+			}
+		}
 	}
+end:
 	*o++ = 255;
 	len = o - (uint8_t *)&r;
 	if (len < BOOTP_MIN)
@@ -430,6 +482,82 @@ static void reply(int fd, const struct dhcp_pkt *req, int type, uint32_t yiaddr,
 		logmsg(LOG_WARNING, "send: %s", strerror(errno));
 }
 
+/* the DHCPFORCERENEW to a client at its old address, as RouterOS sends it
+ * with use-reconfigure: xid 0, ciaddr the client, siaddr this server,
+ * options 53, 54 and 90 (the HMAC-MD5 over the whole message with that
+ * field zero, RFC 6704 3.1.3). 0, or -1 without a nonce of the client. */
+static int forcerenew(int fd, const struct renew *t)
+{
+	struct dhcp_pkt r;
+	struct sockaddr_in to = { .sin_family = AF_INET, .sin_port = htons(68), .sin_addr.s_addr = t->ip };
+	uint8_t *o, ty = DHCPFORCERENEW, auth[RECONF_AUTH_LEN];
+	const uint8_t *k;
+	char mb[18];
+	size_t at;
+	int len;
+
+	if (!(k = reconf_key(mac_str(t->mac, mb))))
+		return -1;
+	memset(&r, 0, sizeof(r));
+	r.op = 2;
+	r.htype = 1;
+	r.hlen = 6;
+	r.ciaddr = t->ip;
+	r.siaddr = server_ip;
+	memcpy(r.chaddr, t->mac, 6);
+	r.cookie = htonl(DHCP_COOKIE);
+	o = put(r.options, 53, 1, &ty);
+	o = put(o, 54, 4, &server_ip);
+	reconf_auth(auth, RECONF_AUTH_HMAC, NULL);
+	at = o + 2 + RECONF_HMAC_AT - (uint8_t *)&r;
+	o = put(o, O_AUTH, RECONF_AUTH_LEN, auth);
+	*o++ = 255;
+	len = o - (uint8_t *)&r;
+	if (len < BOOTP_MIN)
+		len = BOOTP_MIN;
+	reconf_sign((uint8_t *)&r, len, at, k);
+	if (sendto(fd, &r, len, 0, (struct sockaddr *)&to, sizeof(to)) < 0)
+		logmsg(LOG_WARNING, "DHCPFORCERENEW to %s: %s", inet_ntoa(to.sin_addr), strerror(errno));
+	return 0;
+}
+
+/* the FORCERENEW messages due now */
+static void renew_tick(int fd)
+{
+	char mb[18], ib[INET_ADDRSTRLEN];
+	time_t t = now_mono() - started;
+	int i;
+
+	for (i = 0; i < nrenew; i++) {
+		struct renew *r = &renew[i];
+		if (r->heard || r->sent >= (int)(sizeof(renew_at) / sizeof(renew_at[0])) || t < renew_at[r->sent])
+			continue;
+		if (forcerenew(fd, r)) {
+			logmsg(LOG_INFO, "no DHCPFORCERENEW to %s %s: it has no nonce (it did not ask for one)",
+			       ip_str(r->ip, ib), mac_str(r->mac, mb));
+			r->sent = sizeof(renew_at) / sizeof(renew_at[0]);
+			continue;
+		}
+		if (!r->sent)
+			logmsg(LOG_INFO, "DHCPFORCERENEW to %s %s", ip_str(r->ip, ib), mac_str(r->mac, mb));
+		r->sent++;
+	}
+	reconf_save();
+}
+
+static void renew_heard(const uint8_t *mac)
+{
+	char mb[18];
+	int i;
+
+	for (i = 0; i < nrenew; i++)
+		if (!renew[i].heard && !memcmp(renew[i].mac, mac, 6)) {
+			renew[i].heard = 1;
+			if (renew[i].sent)
+				logmsg(LOG_INFO, "DHCPFORCERENEW: %s renews", mac_str(mac, mb));
+		}
+}
+
 static void handle(int fd, struct dhcp_pkt *p, int len)
 {
 	const uint8_t *v;
@@ -438,7 +566,7 @@ static void handle(int fd, struct dhcp_pkt *p, int len)
 	uint32_t sid, want;
 	time_t now = now_mono();
 	struct slot *s;
-	int type, n;
+	int type, n, nonce = 0;
 
 	if (len < 240 || p->op != 1 || p->htype != 1 || p->hlen != 6 ||
 	    ntohl(p->cookie) != DHCP_COOKIE || p->giaddr)
@@ -448,9 +576,21 @@ static void handle(int fd, struct dhcp_pkt *p, int len)
 	type = v[0];
 	memcpy(mac, p->chaddr, 6);
 	mac_str(mac, mb);
+	if (key_file) {
+		/* RFC 6704: the client can check a FORCERENEW with HMAC-MD5 */
+		n = opt_get(p, len, O_NONCE_CAPABLE, &v);
+		while (n-- > 0)
+			if (v[n] == RECONF_AUTH_KEY)
+				nonce = 1;
+	}
+	if (type == DHCPDISCOVER || type == DHCPREQUEST)
+		renew_heard(mac);
 
 	switch (type) {
 	case DHCPDISCOVER:
+		/* a client that starts again without option 145: no FORCERENEW to it */
+		if (key_file && !nonce && reconf_key_drop(mb))
+			logmsg(LOG_INFO, "%s: no option 145 any more, its nonce is dropped", mb);
 		s = slot_choose(mac, opt_ip(p, len, 50), now);
 		if (!s) {
 			logmsg(LOG_WARNING, "DHCPDISCOVER from %s: no free address", mb);
@@ -462,7 +602,7 @@ static void handle(int fd, struct dhcp_pkt *p, int len)
 			s->bound = 0;
 			s->expires = now + OFFER_HOLD;
 		}
-		reply(fd, p, DHCPOFFER, s->ip, lease_time);
+		reply(fd, p, DHCPOFFER, s->ip, lease_time, nonce);
 		logmsg(LOG_INFO, "DHCPOFFER %s to %s", ip_str(s->ip, ib), mb);
 		break;
 
@@ -483,7 +623,7 @@ static void handle(int fd, struct dhcp_pkt *p, int len)
 			return;
 		s = slot_by_ip(want);
 		if (!s || !slot_free_for(s, mac, now)) {
-			reply(fd, p, DHCPNAK, 0, 0);
+			reply(fd, p, DHCPNAK, 0, 0, 0);
 			logmsg(LOG_INFO, "DHCPNAK %s to %s", ip_str(want, ib), mb);
 			return;
 		}
@@ -502,8 +642,9 @@ static void handle(int fd, struct dhcp_pkt *p, int len)
 			s->pinned = 1;
 			logmsg(LOG_INFO, "static lease %s for %s", ip_str(s->ip, ib), mb);
 		}
-		reply(fd, p, DHCPACK, s->ip, lease_time);
-		logmsg(LOG_INFO, "DHCPACK %s to %s%s%s", ip_str(s->ip, ib), mb, s->host[0] ? " " : "", s->host);
+		reply(fd, p, DHCPACK, s->ip, lease_time, nonce);
+		logmsg(LOG_INFO, "DHCPACK %s to %s%s%s%s", ip_str(s->ip, ib), mb, s->host[0] ? " " : "", s->host,
+		       nonce ? ", with a nonce" : "");
 		save();
 		break;
 
@@ -521,9 +662,11 @@ static void handle(int fd, struct dhcp_pkt *p, int len)
 		break;
 
 	case DHCPINFORM:
-		reply(fd, p, DHCPACK, 0, 0);
+		reply(fd, p, DHCPACK, 0, 0, 0);
 		break;
 	}
+	if (key_file)
+		reconf_save();
 }
 
 static void on_signal(int sig)
@@ -536,7 +679,8 @@ static void usage(void)
 {
 	fprintf(stderr,
 		"usage: nbdhcpd -i <ifname> -s <server> -a <address> [-a ...] [-t <lease s>]\n"
-		"               [-d <dns> ...] [-m <mtu>] [-l <lease file>] [-p <pin file>] [-P] [-v]\n");
+		"               [-d <dns> ...] [-m <mtu>] [-l <lease file>] [-p <pin file>] [-P]\n"
+		"               [-r <key file> [-f <MAC>=<address> ...]] [-v]\n");
 	exit(2);
 }
 
@@ -545,10 +689,10 @@ int main(int argc, char **argv)
 	struct sigaction sa;
 	struct in_addr a;
 	struct dhcp_pkt pkt;
-	char ib[INET_ADDRSTRLEN];
+	char ib[INET_ADDRSTRLEN], *eq;
 	int c, fd, on = 1;
 
-	while ((c = getopt(argc, argv, "i:s:a:t:d:m:l:p:Pv")) != -1) {
+	while ((c = getopt(argc, argv, "i:s:a:t:d:m:l:p:Pr:f:v")) != -1) {
 		switch (c) {
 		case 'i': ifname = optarg; break;
 		case 's':
@@ -581,16 +725,30 @@ int main(int argc, char **argv)
 		case 'l': lease_file = optarg; break;
 		case 'p': pin_file = optarg; break;
 		case 'P': autopin = 1; break;
+		case 'r': key_file = optarg; break;
+		case 'f':
+			if (!(eq = strchr(optarg, '=')))
+				usage();
+			if (nrenew >= MAX_RENEW)	/* the others: LAN1 off and on */
+				break;
+			*eq = 0;
+			if (mac_parse(optarg, renew[nrenew].mac) || !inet_pton(AF_INET, eq + 1, &a))
+				usage();
+			renew[nrenew++].ip = a.s_addr;
+			break;
 		case 'v': verbose = 1; break;
 		default: usage();
 		}
 	}
-	if (!ifname || !server_ip || !npool || strlen(ifname) >= IFNAMSIZ)
+	if (!ifname || !server_ip || !npool || strlen(ifname) >= IFNAMSIZ || (nrenew && !key_file))
 		usage();
 
 	openlog("nbdhcpd", LOG_PID, LOG_DAEMON);
 	load_pins();
 	load_leases();
+	if (key_file && reconf_load(key_file))
+		logmsg(LOG_WARNING, "cannot read %s: %s", key_file, strerror(errno));
+	started = now_mono();
 
 	fd = socket(AF_INET, SOCK_DGRAM, 0);
 	if (fd < 0 ||
@@ -612,12 +770,20 @@ int main(int argc, char **argv)
 	sigaction(SIGTERM, &sa, NULL);
 	sigaction(SIGINT, &sa, NULL);
 
-	logmsg(LOG_INFO, "serving %d address(es) from %s on %s, lease %us%s", npool,
-	       ip_str(pool[0].ip, ib), ifname, lease_time, autopin ? ", static leases" : "");
+	logmsg(LOG_INFO, "serving %d address(es) from %s on %s, lease %us%s%s", npool,
+	       ip_str(pool[0].ip, ib), ifname, lease_time, autopin ? ", static leases" : "",
+	       key_file ? ", Reconfigure (FORCERENEW)" : "");
 	save();
 
 	while (!stop) {
-		int len = recv(fd, &pkt, sizeof(pkt), 0);
+		struct pollfd pf = { .fd = fd, .events = POLLIN };
+		int len;
+
+		if (nrenew)
+			renew_tick(fd);
+		if (poll(&pf, 1, nrenew ? 500 : -1) <= 0)
+			continue;
+		len = recv(fd, &pkt, sizeof(pkt), 0);
 		if (len < 0) {
 			if (errno != EINTR)
 				logmsg(LOG_WARNING, "recv: %s", strerror(errno));

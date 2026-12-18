@@ -80,11 +80,19 @@ if [ ! -x "$bin" ] || [ "$0" -nt "$bin" ] || [ -n "$(find "$nsrc" -newer "$bin" 
 fi
 install -D -m 0755 "$bin" "$ROOT/usr/libexec/nijika/nbannounce"
 
-# nbdhcpd: DHCP server of LAN1 for PPPoE Half-Bridge (see the source)
+# nbdhcpd: DHCP server of LAN1 for PPPoE Half-Bridge (see the source), with
+# nbreconf.c (Reconfigure keys, HMAC-MD5) as nbdhcp6d
+newer() { # <binary> <source...>: 0 when a source is newer than the binary
+	local b=$1 f
+	shift
+	for f in "$@"; do [ "$f" -nt "$b" ] && return 0; done
+	return 1
+}
 bin="$OUT/nbdhcpd"
-if [ ! -x "$bin" ] || [ "$0" -nt "$bin" ] || [ "$nsrc/nbdhcpd.c" -nt "$bin" ]; then
+if [ ! -x "$bin" ] || [ "$0" -nt "$bin" ] || newer "$bin" "$nsrc/nbdhcpd.c" "$nsrc/nbreconf.c" "$nsrc/nbreconf.h"; then
 	log "compiling nbdhcpd"
-	$ZIG cc -target aarch64-linux-musl -static -Os -s -Wall -Werror -o "$bin.tmp" "$nsrc/nbdhcpd.c" \
+	$ZIG cc -target aarch64-linux-musl -static -Os -s -Wall -Werror -I"$nsrc" -o "$bin.tmp" \
+		"$nsrc/nbdhcpd.c" "$nsrc/nbreconf.c" \
 		|| die "nbdhcpd: compile failed (ZIG='$ZIG')"
 	mv "$bin.tmp" "$bin"
 fi
@@ -93,9 +101,10 @@ install -D -m 0755 "$bin" "$ROOT/usr/libexec/nijika/nbdhcpd"
 # nbdhcp6d: router advertisements and DHCPv6 prefix delegation of LAN1 for
 # PPPoE Half-Bridge (see the source)
 bin="$OUT/nbdhcp6d"
-if [ ! -x "$bin" ] || [ "$0" -nt "$bin" ] || [ "$nsrc/nbdhcp6d.c" -nt "$bin" ]; then
+if [ ! -x "$bin" ] || [ "$0" -nt "$bin" ] || newer "$bin" "$nsrc/nbdhcp6d.c" "$nsrc/nbreconf.c" "$nsrc/nbreconf.h"; then
 	log "compiling nbdhcp6d"
-	$ZIG cc -target aarch64-linux-musl -static -Os -s -Wall -Werror -o "$bin.tmp" "$nsrc/nbdhcp6d.c" \
+	$ZIG cc -target aarch64-linux-musl -static -Os -s -Wall -Werror -I"$nsrc" -o "$bin.tmp" \
+		"$nsrc/nbdhcp6d.c" "$nsrc/nbreconf.c" \
 		|| die "nbdhcp6d: compile failed (ZIG='$ZIG')"
 	mv "$bin.tmp" "$bin"
 fi

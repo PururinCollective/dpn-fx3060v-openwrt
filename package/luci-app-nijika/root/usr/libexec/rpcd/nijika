@@ -617,17 +617,19 @@ m_halfbridge_get() {
 }
 
 # {"enabled": true|false (optional: the Device Role), "subnet": "A.B.C.D/N"
-# or "" (optional), "lease_time": 300|600|1800|3600 (optional)}. A role
+# or "" (optional), "lease_time": 300|600|1800|3600 (optional), "ipv6" and
+# "reconfigure": true|false (optional)}. A role
 # change is written at once, then the device reboots into the role (as
 # bridge_set); a settings change restarts the PPPoE Half-Bridge service.
 m_halfbridge_set() {
 	need_vendor
-	local en sub lt v6 _t rc=0 changed=0 role=0
+	local en sub lt v6 rc6 _t rc=0 changed=0 role=0
 	json_load "$1"
 	json_get_var en enabled
 	json_get_var sub subnet
 	json_get_var lt lease_time
 	json_get_var v6 ipv6
+	json_get_var rc6 reconfigure
 	hb_section
 	if [ -n "$sub" ]; then
 		hb_subnet_check "$sub" || err "$HB_SUBNET_ERR"
@@ -643,6 +645,10 @@ m_halfbridge_set() {
 	case "$v6" in
 		1|true) hb_ipv6_on || { uci set nijika.halfbridge.ipv6=1; changed=1; } ;;
 		0|false) hb_ipv6_on && { uci set nijika.halfbridge.ipv6=0; changed=1; } ;;
+	esac
+	case "$rc6" in
+		1|true) hb_reconf_on || { uci set nijika.halfbridge.reconfigure=1; changed=1; } ;;
+		0|false) hb_reconf_on && { uci set nijika.halfbridge.reconfigure=0; changed=1; } ;;
 	esac
 	uci commit nijika
 	case "$en" in
@@ -1495,7 +1501,7 @@ case "$1" in
 	"bridge_get": {},
 	"bridge_set": { "enabled": false },
 	"halfbridge_get": {},
-	"halfbridge_set": { "enabled": false, "subnet": "str", "lease_time": 0, "ipv6": false },
+	"halfbridge_set": { "enabled": false, "subnet": "str", "lease_time": 0, "ipv6": false, "reconfigure": false },
 	"halfbridge_clear": {},
 	"portfw_get": {},
 	"portfw_set": { "enable": false, "rules": [] },

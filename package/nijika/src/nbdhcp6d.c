@@ -16,7 +16,8 @@
  *   nbdhcp6d -i <ifname> -s <link-local> -p <prefix/len> [-L <delegated len>]
  *            [-V <valid until>] [-R <preferred until>] [-u <lifetime file>]
  *            [-t <lease seconds>] [-d <dns server> ...] [-m <mtu>]
- *            [-l <lease file>] [-k <pin file>] [-P] [-v]
+ *            [-l <lease file>] [-k <pin file>] [-P]
+ *            [-r <key file> [-f <DUID>=<link-local> ...]] [-v]
  *
  * -s: the source address of the advertisements and the replies, the
  * gateway of the routers (on <ifname>, without DAD). -L: the length of a
@@ -42,6 +43,19 @@
  * (<prefix>:ffff:ffff:ffff:fffe for a /64), outside the addresses a
  * router gives its LANs; the route of the prefix covers it. A client that
  * asks for an address only gets a prefix all the same.
+ *
+ * -r: Reconfigure (nijika.halfbridge.reconfigure, RFC 8415 18.3.11 and 20.4).
+ * A client that sends Reconfigure Accept gets it in the Advertise, and in
+ * each Reply Reconfigure Accept and its reconfigure key (Authentication
+ * option, the same key each time). The keys are in the key file
+ * (nbreconf.h). A Solicit or Request without Reconfigure Accept drops the
+ * key: without the option a client does not accept Reconfigure (RFC 8415
+ * 21.20). A Renew or Rebind without it keeps the key: RouterOS sends the
+ * option in its Solicit only. -f: a client that had a prefix of the ISP
+ * that is gone (a new prefix): a Reconfigure (msg-type Renew), signed with
+ * HMAC-MD5 and its key, to UDP port 546 of its link-local address, until
+ * the client is heard; REC_TIMEOUT 2 s, doubled each time, REC_MAX_RC 8. Its
+ * Renew gets the new prefix and the old one with lifetime 0.
  */
 
 #define _GNU_SOURCE
@@ -65,6 +79,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "nbreconf.h"
+
 #define MAX_SLOTS	16
 #define MAX_DNS		4
 #define MAX_DUID	130
@@ -74,6 +90,7 @@
 #define RA_INITIAL	3		/* the first ones 4 s apart */
 #define RA_LIFETIME	1800
 #define RA_MIN_DELAY	3		/* between two advertisements */
+#define MAX_RECONF	16
 
 enum {
 	SOLICIT = 1, ADVERTISE, REQUEST, CONFIRM, RENEW, REBIND, REPLY,
@@ -82,7 +99,21 @@ enum {
 
 enum {
 	O_CLIENTID = 1, O_SERVERID = 2, O_IA_NA = 3, O_IAADDR = 5, O_ORO = 6, O_PREFERENCE = 7,
-	O_STATUS = 13, O_RAPID_COMMIT = 14, O_DNS = 23, O_IA_PD = 25, O_IAPREFIX = 26
+	O_AUTH = 11, O_STATUS = 13, O_RAPID_COMMIT = 14, O_RECONF_MSG = 19, O_RECONF_ACCEPT = 20,
+	O_DNS = 23, O_IA_PD = 25, O_IAPREFIX = 26
+};
+
+/* the seconds after the start of a Reconfigure and its repeats: REC_TIMEOUT
+ * 2 s, doubled each time, REC_MAX_RC 8 (RFC 8415 7.6 and 18.3.11) */
+static const int reconf_at[] = { 0, 2, 6, 14, 30, 62, 126, 254 };
+
+/* a client whose prefix is gone (-f) */
+struct target {
+	uint8_t duid[MAX_DUID];
+	int duid_len;
+	uint8_t ll[16];			/* its link-local address */
+	int sent;			/* Reconfigure messages sent */
+	int heard;			/* a message of the client since the start */
 };
 
 enum { ST_SUCCESS = 0, ST_NOADDRSAVAIL = 2, ST_NOBINDING = 3, ST_NOPREFIXAVAIL = 6 };
@@ -110,6 +141,10 @@ static unsigned lease_time = 300;
 static const char *ifname, *lease_file, *pin_file;
 static int autopin, verbose;
 static const char *life_file;
+static const char *key_file;		/* -r: Reconfigure on */
+static struct target targets[MAX_RECONF];
+static int ntargets;
+static time_t started;
 static volatile sig_atomic_t stop, reload;
 
 static void logmsg(int prio, const char *fmt, ...)
@@ -222,6 +257,11 @@ static struct slot *slot_by_prefix(const uint8_t *a, int len)
 static int same_duid(const struct slot *s, const uint8_t *d, int n)
 {
 	return s->duid_len == n && !memcmp(s->duid, d, n);
+}
+
+static int same_target(const struct target *t, const uint8_t *d, int n)
+{
+	return t->duid_len == n && !memcmp(t->duid, d, n);
 }
 
 static int slot_active(const struct slot *s, time_t now)
@@ -699,6 +739,71 @@ static void send6(int fd, const void *buf, int len, const struct sockaddr_in6 *t
 		logmsg(LOG_WARNING, "send: %s", strerror(errno));
 }
 
+/* the Reconfigure to a client (RFC 8415 18.3.11): transaction-id 0, Server
+ * Identifier, Client Identifier, Reconfigure Message (Renew) and the
+ * Authentication option with the HMAC-MD5 of the message, the HMAC field
+ * zero while it is computed (RFC 8415 20.4.1). 0, or -1 without a key. */
+static int reconfigure(int fd, const struct target *t)
+{
+	struct sockaddr_in6 to = { .sin6_family = AF_INET6, .sin6_port = htons(546) };
+	char db[2 * MAX_DUID + 1];
+	uint8_t auth[RECONF_AUTH_LEN];
+	const uint8_t *k;
+	struct out o = { .n = 0 };
+	int st, at;
+
+	if (!(k = reconf_key(hex_str(t->duid, t->duid_len, db))))
+		return -1;
+	memcpy(&to.sin6_addr, t->ll, 16);
+	to.sin6_scope_id = ifindex;
+	put8(&o, RECONFIGURE);
+	put8(&o, 0);
+	put16(&o, 0);
+	st = opt_begin(&o, O_SERVERID);
+	putb(&o, duid_self, sizeof(duid_self));
+	opt_end(&o, st);
+	st = opt_begin(&o, O_CLIENTID);
+	putb(&o, t->duid, t->duid_len);
+	opt_end(&o, st);
+	st = opt_begin(&o, O_RECONF_MSG);
+	put8(&o, RENEW);
+	opt_end(&o, st);
+	reconf_auth(auth, RECONF_AUTH_HMAC, NULL);
+	st = opt_begin(&o, O_AUTH);
+	at = o.n + RECONF_HMAC_AT;
+	putb(&o, auth, RECONF_AUTH_LEN);
+	opt_end(&o, st);
+	reconf_sign(o.b, o.n, at, k);
+	send6(fd, o.b, o.n, &to);
+	return 0;
+}
+
+/* the Reconfigure messages due now */
+static void reconf_tick(int fd)
+{
+	char db[2 * MAX_DUID + 1], lb[INET6_ADDRSTRLEN];
+	time_t t = now_mono() - started;
+	int i, max = sizeof(reconf_at) / sizeof(reconf_at[0]);
+
+	for (i = 0; i < ntargets; i++) {
+		struct target *r = &targets[i];
+		if (r->heard || r->sent >= max || t < reconf_at[r->sent])
+			continue;
+		hex_str(r->duid, r->duid_len, db);
+		if (reconfigure(fd, r)) {
+			logmsg(LOG_INFO, "no Reconfigure to %s (DUID %s): it has no key (no Reconfigure Accept)",
+			       ip6_str(r->ll, lb), db);
+			r->sent = max;
+			continue;
+		}
+		if (!r->sent)
+			logmsg(LOG_INFO, "Reconfigure to %s (DUID %s)", ip6_str(r->ll, lb), db);
+		if (++r->sent == max)
+			logmsg(LOG_INFO, "Reconfigure: %s did not renew, the new prefix at its next renewal", db);
+	}
+	reconf_save();
+}
+
 static void handle(int fd, const uint8_t *pkt, int len, const struct sockaddr_in6 *from)
 {
 	static const char *names[] = { "", "SOLICIT", "ADVERTISE", "REQUEST", "CONFIRM", "RENEW", "REBIND",
@@ -709,7 +814,7 @@ static void handle(int fd, const uint8_t *pkt, int len, const struct sockaddr_in
 	struct out o;
 	struct slot *s;
 	time_t now = now_mono();
-	int ia_len = -1, na_len, st, i;
+	int ia_len = -1, na_len, st, i, accept = 0;
 	uint32_t iaid = 0;
 
 	if (len < 4)
@@ -741,6 +846,18 @@ static void handle(int fd, const uint8_t *pkt, int len, const struct sockaddr_in
 		hex_str(r.cid, r.cid_len, db);
 	else
 		strcpy(db, "-");
+	for (i = 0; r.cid && i < ntargets; i++)
+		if (!targets[i].heard && same_target(&targets[i], r.cid, r.cid_len)) {
+			targets[i].heard = 1;
+			if (targets[i].sent)
+				logmsg(LOG_INFO, "Reconfigure: %s renews", db);
+		}
+	if (key_file && r.cid) {
+		accept = opt_find(r.opts, r.end, O_RECONF_ACCEPT, &v) >= 0;
+		/* a client that starts again without Reconfigure Accept */
+		if (!accept && (r.type == SOLICIT || r.type == REQUEST) && reconf_key_drop(db))
+			logmsg(LOG_INFO, "%s: no Reconfigure Accept any more, its key is dropped", db);
+	}
 
 	if (verbose) {
 		const uint8_t *q = r.opts;
@@ -773,6 +890,20 @@ static void handle(int fd, const uint8_t *pkt, int len, const struct sockaddr_in
 			st = opt_begin(&o, O_PREFERENCE);
 			put8(&o, 255);
 			opt_end(&o, st);
+		}
+		/* RFC 8415 20.4.2: the key goes with the Reply, the same key each
+		 * time, so a client that keeps the one of its first Reply can
+		 * check it too */
+		if (accept) {
+			const uint8_t *k = r.type == SOLICIT && !r.rapid ? NULL : reconf_key_make(db);
+			opt_begin(&o, O_RECONF_ACCEPT);
+			if (k) {
+				uint8_t auth[RECONF_AUTH_LEN];
+				reconf_auth(auth, RECONF_AUTH_KEY, k);
+				st = opt_begin(&o, O_AUTH);
+				putb(&o, auth, RECONF_AUTH_LEN);
+				opt_end(&o, st);
+			}
 		}
 		/* one prefix per client (DUID): an IA_PD and an IA_NA of it share it */
 		s = slot_choose(r.cid, r.cid_len, now);
@@ -850,6 +981,8 @@ static void handle(int fd, const uint8_t *pkt, int len, const struct sockaddr_in
 		send6(fd, o.b, o.n, from);
 		break;
 	}
+	if (key_file)
+		reconf_save();
 }
 
 /* --- router advertisements ------------------------------------------------ */
@@ -988,7 +1121,8 @@ static void usage(void)
 	fprintf(stderr,
 		"usage: nbdhcp6d -i <ifname> -s <link-local> -p <prefix/len> [-L <delegated len>]\n"
 		"                [-V <valid until>] [-R <preferred until>] [-u <lifetime file>] [-t <lease s>]\n"
-		"                [-d <dns> ...] [-m <mtu>] [-l <lease file>] [-k <pin file>] [-P] [-v]\n");
+		"                [-d <dns> ...] [-m <mtu>] [-l <lease file>] [-k <pin file>] [-P]\n"
+		"                [-r <key file> [-f <DUID>=<link-local> ...]] [-v]\n");
 	exit(2);
 }
 
@@ -998,11 +1132,12 @@ int main(int argc, char **argv)
 	struct pollfd pf[2];
 	struct sockaddr_in6 from;
 	uint8_t pkt[PKT_MAX];
-	char pb[INET6_ADDRSTRLEN + 4];
+	char pb[INET6_ADDRSTRLEN + 4], *eq;
 	time_t now, next_ra, last_ra = 0;
 	int c, i, fd, rfd, ra_count = 0;
+	struct target *t;
 
-	while ((c = getopt(argc, argv, "i:s:p:L:V:R:u:t:d:m:l:k:Pv")) != -1) {
+	while ((c = getopt(argc, argv, "i:s:p:L:V:R:u:t:d:m:l:k:Pr:f:v")) != -1) {
 		switch (c) {
 		case 'i': ifname = optarg; break;
 		case 's':
@@ -1035,11 +1170,24 @@ int main(int argc, char **argv)
 		case 'l': lease_file = optarg; break;
 		case 'k': pin_file = optarg; break;
 		case 'P': autopin = 1; break;
+		case 'r': key_file = optarg; break;
+		case 'f':
+			if (!(eq = strchr(optarg, '=')))
+				usage();
+			if (ntargets >= MAX_RECONF)	/* the others: the new prefix at their renewal */
+				break;
+			*eq = 0;
+			t = &targets[ntargets];
+			if ((t->duid_len = hex_parse(optarg, t->duid, MAX_DUID)) < 1 ||
+			    inet_pton(AF_INET6, eq + 1, t->ll) != 1 || !IN6_IS_ADDR_LINKLOCAL((struct in6_addr *)t->ll))
+				usage();
+			ntargets++;
+			break;
 		case 'v': verbose = 1; break;
 		default: usage();
 		}
 	}
-	if (!ifname || strlen(ifname) >= IFNAMSIZ || !plen || !server_ll[0])
+	if (!ifname || strlen(ifname) >= IFNAMSIZ || !plen || !server_ll[0] || (ntargets && !key_file))
 		usage();
 	if (!dlen)
 		dlen = plen;
@@ -1066,6 +1214,8 @@ int main(int argc, char **argv)
 	load_lifetimes();
 	load_pins();
 	load_leases();
+	if (key_file && reconf_load(key_file))
+		logmsg(LOG_WARNING, "cannot read %s: %s", key_file, strerror(errno));
 
 	if ((fd = dhcp_socket()) < 0) {
 		logmsg(LOG_ERR, "DHCPv6 port 547 on %s: %s", ifname, strerror(errno));
@@ -1086,11 +1236,12 @@ int main(int argc, char **argv)
 	for (i = 0; i < npool; i++)
 		if (pool[i].bound)
 			route_set(&pool[i]);
-	logmsg(LOG_INFO, "delegating %s as %d prefix(es) of /%d on %s, lease %us%s",
-	       pfx_str(base, plen, pb), npool, dlen, ifname, lease_time, autopin ? ", static leases" : "");
+	logmsg(LOG_INFO, "delegating %s as %d prefix(es) of /%d on %s, lease %us%s%s",
+	       pfx_str(base, plen, pb), npool, dlen, ifname, lease_time, autopin ? ", static leases" : "",
+	       key_file ? ", Reconfigure" : "");
 	save();
 
-	next_ra = now_mono();
+	next_ra = started = now_mono();
 	pf[0].fd = fd;
 	pf[0].events = POLLIN;
 	pf[1].fd = rfd;
@@ -1109,6 +1260,9 @@ int main(int argc, char **argv)
 			ra_count++;
 			next_ra = now + (ra_count < RA_INITIAL ? 4 : RA_INTERVAL);
 		}
+		/* after the first advertisement of the new prefix */
+		if (ntargets)
+			reconf_tick(fd);
 		for (i = 0; i < npool; i++) {
 			struct slot *s = &pool[i];
 			if (s->bound && s->expires <= now) {

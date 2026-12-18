@@ -13,8 +13,9 @@
  * /usr/lib/nijika/halfbridge.sh, /usr/libexec/nijika/halfbridge). The role
  * itself is set on Quick Setup > Device Role. Settings: the routed subnet
  * of the ISP (nijika.halfbridge.subnet: every address of it goes to LAN1,
- * with static leases), the DHCP lease time (nijika.halfbridge.lease_time) and
- * IPv6 prefix delegation (nijika.halfbridge.ipv6). The DHCP lease table and
+ * with static leases), the DHCP lease time (nijika.halfbridge.lease_time),
+ * IPv6 prefix delegation (nijika.halfbridge.ipv6) and Reconfigure
+ * (nijika.halfbridge.reconfigure). The DHCP lease table and
  * the DHCPv6 prefix delegation table show the leases of LAN1; Clear Static
  * Leases lets new routers take the addresses and prefixes.
  */
@@ -66,7 +67,7 @@ return view.extend({
 		this.st = st || {};
 		this.data = {
 			hb: { routed: sub ? '1' : '0', subnet: sub, lease_time: String(st.lease_time || 300),
-				ipv6: st.ipv6 === false ? '0' : '1' }
+				ipv6: st.ipv6 === false ? '0' : '1', reconfigure: st.reconfigure ? '1' : '0' }
 		};
 
 		m = new form.JSONMap(this.data, _('PPPoE Half-Bridge Configuration'),
@@ -93,6 +94,10 @@ return view.extend({
 
 		o = s.option(form.Flag, 'ipv6', _('IPv6 Prefix Delegation'),
 			_('This option gives the IPv6 prefix that the ISP delegates to the PPPoE connection to the router on LAN1 by DHCPv6 prefix delegation, with router advertisements from the gateway fe80::1. With a routed subnet, each router receives a part of the prefix. A router that requests an address receives one of its own prefix.'));
+		o.rmempty = false;
+
+		o = s.option(form.Flag, 'reconfigure', _('Use Reconfigure'),
+			_('When PPPoE reconnects with a new address, or the ISP gives a new IPv6 prefix, this device tells the router on LAN1 to renew at once: DHCPv4 FORCERENEW (RFC 3203, with the nonce of RFC 6704) and DHCPv6 Reconfigure (RFC 8415), both signed with HMAC-MD5, as use-reconfigure=yes on a DHCP server of RouterOS. LAN1 stays on, also while PPPoE is down. The router must accept these messages, for example allow-reconfigure=yes on the DHCP and DHCPv6 clients of RouterOS. A router that did not ask for the nonce gets LAN1 off and on at once, and a router that does not renew within 8 seconds of the FORCERENEW gets LAN1 off and on, as without this option.'));
 		o.rmempty = false;
 
 		this.statusBox = E('div', {});
@@ -172,7 +177,8 @@ return view.extend({
 			[ _('Addresses for LAN1'), (st.pool || []).join(', ') || '-' ],
 			[ _('DHCP Server'), st.dhcp_running ? _('Running') : _('Stopped') ],
 			[ _('IPv6 Prefix'), v6 ],
-			[ _('DHCPv6 Server'), st.ipv6 === false ? '-' : (st.dhcp6_running ? _('Running') : _('Stopped')) ]
+			[ _('DHCPv6 Server'), st.ipv6 === false ? '-' : (st.dhcp6_running ? _('Running') : _('Stopped')) ],
+			[ _('Reconfigure'), st.reconfigure ? _('On (FORCERENEW, DHCPv6 Reconfigure; LAN1 stays on)') : _('Off (LAN1 off while PPPoE is down)') ]
 		].forEach(function(r) {
 			rows.push(E('tr', { 'class': 'tr' }, [
 				E('td', { 'class': 'td left', 'width': '33%' }, r[0]),
@@ -259,10 +265,11 @@ return view.extend({
 			var routed = m.data.get('json', 'hb', 'routed') == '1',
 			    subnet = routed ? (m.data.get('json', 'hb', 'subnet') || '') : '',
 			    lt = +(m.data.get('json', 'hb', 'lease_time') || 300),
-			    v6 = m.data.get('json', 'hb', 'ipv6') != '0';
+			    v6 = m.data.get('json', 'hb', 'ipv6') != '0',
+			    rc = m.data.get('json', 'hb', 'reconfigure') == '1';
 			if (routed && subnetCheck(subnet) !== true)
 				throw new Error(subnetCheck(subnet));
-			return nc.callHalfbridgeSet(undefined, subnet, lt, v6);
+			return nc.callHalfbridgeSet(undefined, subnet, lt, v6, rc);
 		}).then(L.bind(function(res) {
 			if (res && res.error)
 				throw new Error(res.error);

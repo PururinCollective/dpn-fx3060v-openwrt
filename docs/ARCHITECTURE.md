@@ -516,6 +516,39 @@ ruleset has no NAT for it.
   stack writes that script anew on a WAN change, the service adds the line
   again). The switch port of LAN1 goes off, the DHCP server stops, the
   leases go (the static leases of a routed subnet stay).
+* Reconfigure (`nijika.halfbridge.reconfigure`, default off; the
+  `use-reconfigure` of a RouterOS DHCP server): `nbdhcpd` and `nbdhcp6d`
+  get `-r` with a key file (`/tmp/nijika/halfbridge/keys4`, `keys6`, mode
+  600: `replay <counter>`, then `<client id> <key>` lines; MD5, HMAC-MD5
+  and the file in `package/nijika/src/nbreconf.c`). The replay counter
+  starts from the clock (seconds << 20) and only grows, also over a
+  restart (RFC 8415 20.3). DHCPv4: a client that sends option 145 (RFC
+  6704) gets it back in the DHCPOFFER, and option 145 and its nonce
+  (option 90, protocol 3, HMAC-MD5, type 1) in each DHCPACK; a DHCPDISCOVER
+  without option 145 drops the nonce. DHCPv6: a client that sends
+  Reconfigure Accept gets it in the Advertise, and in each Reply
+  Reconfigure Accept and its reconfigure key (option 11, type 1, the same
+  key each time); a Solicit or Request without Reconfigure Accept drops the
+  key, a Renew or Rebind without it keeps it (RouterOS sends the option in
+  its Solicit only, seen on RouterOS 7.25.3 CHR). PPPoE down: the switch
+  port of LAN1 stays on; the leases that have not ended go to
+  `leases.old` (`<MAC> <address>`), those of the prefix to `leases6.old`
+  (`<DUID> <link-local>`). At the next session the service starts
+  `nbdhcpd` with `-f <MAC>=<old address>` for each router whose address is
+  not given any more and that has a nonce, and routes the old address to
+  LAN1 while it waits. `nbdhcpd` sends the DHCPFORCERENEW as RouterOS does
+  (unicast to the old address, port 68, xid 0, ciaddr the router, siaddr
+  198.51.100.1, options 53, 54 and 90 with the HMAC-MD5 over the whole
+  message, that field zero) at 0, 2 and 6 s until the router is heard; its
+  renewal of the old address gets a DHCPNAK, then it asks anew. A router
+  that has no lease of the new addresses after 8 s, or a router without a
+  nonce (no FORCERENEW is sent without authentication, RFC 3203 section
+  4), takes the switch port of LAN1 off for 4 s. A new prefix starts
+  `nbdhcp6d` with `-f <DUID>=<link-local>`: a Reconfigure (msg-type Renew,
+  transaction-id 0, Server and Client Identifier, option 11 with the
+  HMAC-MD5) from fe80::1 to port 546 of the router, on the schedule of RFC
+  8415 18.3.11 (REC_TIMEOUT 2 s, doubled, REC_MAX_RC 8); its Renew gets the
+  new prefix and the old one with lifetime 0.
 * Stop (Router role, a settings change): the PPPoE address goes back on
   `ppp<n>`, LAN1 back into `br0` with its switch port on, the rules and
   addresses are removed.

@@ -235,6 +235,17 @@ limitations of stage 1.
     link drop and ask again when it is up; the leases are cleared (the
     static leases of a routed subnet stay). The routers get a last router
     advertisement with router lifetime 0, and their IPv6 routes go.
+  * *Use Reconfigure* (off by default; `nijika halfbridge reconfigure
+    on`): the DHCP servers of LAN1 act as `use-reconfigure=yes` on a
+    RouterOS DHCP server. LAN1 stays on while PPPoE is down. A new PPPoE
+    address reaches a router at once by DHCPv4 FORCERENEW (RFC 3203, the
+    nonce of RFC 6704), a new IPv6 prefix by DHCPv6 Reconfigure (RFC 8415),
+    both signed with HMAC-MD5. For a router that accepts them, such as
+    `allow-reconfigure=yes` on the DHCP and DHCPv6 clients of RouterOS. A
+    router that did not ask for the nonce gets LAN1 off and on at once (a
+    FORCERENEW without authentication is not allowed), one that does not
+    renew within 8 s of the FORCERENEW too; one that does not answer the
+    Reconfigure gets the new prefix at its next renewal.
   * LuCI menu: Network > PPPoE Half-Bridge is shown in this role only.
     Wireless, Port Forwarding, DMZ, UPnP, DDNS, Secure DNS and WireGuard
     have no function in it and are not shown. Quick Setup loads the page

@@ -35,6 +35,13 @@
 #   ipv6        1 (default): the delegated IPv6 prefix of the PPPoE
 #               connection to the routers on LAN1 (router advertisements,
 #               DHCPv6 prefix delegation); 0: no IPv6 on LAN1
+#   reconfigure 1: a new PPPoE address or IPv6 prefix goes to the routers by
+#               DHCPv4 FORCERENEW (RFC 3203, nonce of RFC 6704) and DHCPv6
+#               Reconfigure (RFC 8415), both signed with HMAC-MD5, as
+#               use-reconfigure=yes on a DHCP server of RouterOS; LAN1 stays
+#               on, also while PPPoE is down. For routers that accept them
+#               (allow-reconfigure=yes on RouterOS). 0 (default): LAN1 off
+#               while PPPoE is down
 #
 #   halfbridge_enable / halfbridge_disable   write the configuration; the
 #                                    caller commits (mib_commit) and reboots
@@ -65,6 +72,10 @@ hb_section() {
 
 hb_ipv6_on() {
 	[ "$(uci -q get nijika.halfbridge.ipv6)" != 0 ]
+}
+
+hb_reconf_on() {
+	[ "$(uci -q get nijika.halfbridge.reconfigure)" = 1 ]
 }
 
 # hb_lease_time -> the configured lease time, 300 when not one of the choices

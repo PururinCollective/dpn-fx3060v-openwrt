@@ -1063,7 +1063,7 @@ EOF
 # of /usr/libexec/nijika/halfbridge, and nbdhcpd (DHCP server of LAN1) in a
 # network namespace when user namespaces are allowed.
 t_halfbridge() {
-	echo "halfbridge (PPPoE Half-Bridge: PPPoE address to LAN1, routed subnet, DHCP, IPv6 prefix delegation)"
+	echo "halfbridge (PPPoE Half-Bridge: PPPoE address to LAN1, routed subnet, DHCP, IPv6 prefix delegation, Reconfigure)"
 	local D="$W/halfbridge" src="$TOP/package/nijika/src" st="$TOP/build/stage"
 	local HBX="$TOP/package/nijika/files/usr/libexec/nijika/halfbridge"
 	mkdir -p "$D"
@@ -1273,11 +1273,11 @@ EOF
 		grep -q 'hb halfbridge enabled' '$TOP/package/rtk-vendor/files/etc/init.d/nijika-wireguard'"
 	check "service enabled at build, nbdhcpd built" sh -c "
 		grep -q '^for svc in .* nijika-halfbridge[ ;]' '$TOP/scripts/assemble.sh' &&
-		grep -q 'nbdhcpd.c' '$TOP/scripts/build-helpers.sh'"
+		grep -q 'nbdhcpd.c' '$TOP/scripts/build-helpers.sh' && [ \"\$(grep -c 'nbreconf\.c' '$TOP/scripts/build-helpers.sh')\" -ge 4 ]"
 
 	# nbdhcpd
 	if command -v gcc >/dev/null; then
-		gcc -std=gnu11 -O2 -Wall -Wextra -Werror -o "$W/nbdhcpd" "$src/nbdhcpd.c" 2>"$W/gcc.err" &&
+		gcc -std=gnu11 -O2 -Wall -Wextra -Werror -I"$src" -o "$W/nbdhcpd" "$src/nbdhcpd.c" "$src/nbreconf.c" 2>"$W/gcc.err" &&
 			ok "nbdhcpd compiles (-Wall -Wextra -Werror)" || bad "nbdhcpd compiles" "$(cat "$W/gcc.err")"
 	else
 		skp "nbdhcpd" "no gcc"
@@ -1429,7 +1429,7 @@ EOF
 
 	# nbdhcp6d
 	if command -v gcc >/dev/null; then
-		gcc -std=gnu11 -O2 -Wall -Wextra -Werror -o "$W/nbdhcp6d" "$src/nbdhcp6d.c" 2>"$W/gcc6.err" &&
+		gcc -std=gnu11 -O2 -Wall -Wextra -Werror -I"$src" -o "$W/nbdhcp6d" "$src/nbdhcp6d.c" "$src/nbreconf.c" 2>"$W/gcc6.err" &&
 			ok "nbdhcp6d compiles (-Wall -Wextra -Werror)" || bad "nbdhcp6d compiles" "$(cat "$W/gcc6.err")"
 	else
 		skp "nbdhcp6d" "no gcc"
@@ -1592,6 +1592,236 @@ EOF
 	else
 		skp "DHCPv6 exchange on veth ports" "no gcc, python3, ip or user namespaces"
 	fi
+	# Reconfigure: MD5, HMAC-MD5 and the key file of nbreconf.c; FORCERENEW and
+	# DHCPv6 Reconfigure signed with the key of the router, none without it;
+	# the service: LAN1 off and on only for a router without a nonce
+	if command -v gcc >/dev/null; then
+		gcc -std=gnu11 -Wall -Wextra -Werror -I"$src" -o "$W/reconf_test" "$TOP/tests/reconf_test.c" "$src/nbreconf.c" 2>"$W/gcc.err" &&
+			check "Reconfigure: MD5 (RFC 1321), HMAC-MD5 (RFC 2202), key file mode 600, replay counter" sh -c "
+				'$W/reconf_test' '$D/keys.t' | tail -n 1 | grep -q ' 0 failed'" ||
+			bad "reconf_test compiles" "$(cat "$W/gcc.err")"
+	else
+		skp "reconf_test" "no gcc"
+	fi
+	if [ -x "$W/nbdhcpd" ] && [ -n "$PY" ] && command -v ip >/dev/null && command -v nsenter >/dev/null &&
+	   unshare -rnm true 2>/dev/null; then
+		cat > "$D/fr4.py" <<'EOF'
+# the router of DHCPv4 Reconfigure, on a UDP socket of its own namespace
+#   fr4.py lease <ifname> <MAC> cap|nocap <nonce file>
+#     DISCOVER, REQUEST (with or without option 145): "ACK <address> nonce|no-nonce|TIMEOUT"
+#   fr4.py wait <ifname> <MAC> <nonce file>
+#     waits for a FORCERENEW, checks its HMAC-MD5 with the nonce, renews (RFC 3203):
+#     "FORCERENEW signed|unsigned <xid> <NAK|ACK> <new address>" or TIMEOUT
+import hmac, random, socket, struct, sys
+mode, ifc, mac = sys.argv[1], sys.argv[2], bytes.fromhex(sys.argv[3].replace(':', ''))
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.setsockopt(socket.SOL_SOCKET, socket.SO_BROADCAST, 1)
+s.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, ifc.encode())
+s.bind(('0.0.0.0', 68)); s.settimeout(3 if mode == 'lease' else 12)
+CAP = bytes([145, 1, 1])
+def opts(b):
+    o, r, at = 240, {}, {}
+    while o < len(b) and b[o] != 255:
+        if b[o] == 0: o += 1; continue
+        r[b[o]] = b[o + 2:o + 2 + b[o + 1]]; at[b[o]] = o + 2; o += 2 + b[o + 1]
+    return r, at
+def ask(t, more=b'', ciaddr=b'\0' * 4, to='255.255.255.255'):
+    xid = random.randrange(1, 1 << 30)
+    d = struct.pack('!BBBBIHH', 1, 1, 6, 0, xid, 0, 0x8000) + ciaddr + b'\0' * 12 + mac + b'\0' * 202
+    s.sendto(d + struct.pack('!I', 0x63825363) + bytes([53, 1, t]) + more + b'\xff', (to, 67))
+    while True:
+        b = s.recv(2000)
+        if struct.unpack('!I', b[4:8])[0] == xid: return b[16:20], opts(b)[0]
+def lease(cap):
+    y, o = ask(1, cap)
+    y, o = ask(3, bytes([50, 4]) + y + bytes([54, 4]) + o[54] + cap)
+    a = o.get(90, b'')
+    return y, o, a[12:28] if a[:3] == b'\x03\x01\x00' and a[11:12] == b'\x01' else None
+try:
+    if mode == 'lease':
+        y, o, n = lease(CAP if sys.argv[4] == 'cap' else b'')
+        if n: open(sys.argv[5], 'w').write(n.hex())
+        print({5: 'ACK', 6: 'NAK'}[o[53][0]], socket.inet_ntoa(y), 'nonce' if n else 'no-nonce')
+    else:
+        nonce = bytes.fromhex(open(sys.argv[4]).read())
+        while True:
+            b, a = s.recvfrom(2000)
+            o, at = opts(b)
+            if o.get(53) == b'\x09': break
+        h = at[90] + 12 if 90 in at else 0
+        ok = h and hmac.new(nonce, b[:h] + b'\0' * 16 + b[h + 16:], 'md5').digest() == b[h:h + 16]
+        old = b[12:16]
+        _, n = ask(3, CAP, ciaddr=old, to=a[0])
+        y, o, _ = lease(CAP)
+        print('FORCERENEW', 'signed' if ok else 'unsigned', struct.unpack('!I', b[4:8])[0],
+              {5: 'ACK', 6: 'NAK'}[n[53][0]], socket.inet_ntoa(y))
+except socket.timeout:
+    print('TIMEOUT')
+EOF
+		# lan1: this device; the router in a namespace of its own, so the
+		# FORCERENEW to its old address goes over the link
+		unshare -rnm sh -c "
+			unshare -n sleep 60 & C=\$!; sleep 0.3
+			c() { nsenter -t \$C -n \"\$@\"; }
+			ip link add lan1 type veth peer name rtr netns \$C && ip link set lo up && ip link set lan1 up &&
+			ip addr add 198.51.100.1/32 dev lan1 && c ip link set lo up && c ip link set rtr up
+			for k in all lan1; do echo 0 > /proc/sys/net/ipv4/conf/\$k/rp_filter; done
+			c sh -c 'for k in all rtr; do echo 0 > /proc/sys/net/ipv4/conf/\$k/rp_filter; done'
+			cd '$D'; rm -f k4 f4 fl4
+			'$W/nbdhcpd' -i lan1 -s 198.51.100.1 -a 60.50.1.2 -a 60.50.1.3 -t 300 -l '$D/fl4' -r '$D/k4' & P=\$!; sleep 0.3
+			c '$PY' -I fr4.py lease rtr 02:00:00:00:00:0a cap n0a > f4
+			c '$PY' -I fr4.py lease rtr 02:00:00:00:00:0b nocap n0b >> f4
+			kill \$P; wait \$P
+			stat -c %a k4 >> f4
+			ip route add 60.50.1.2/32 dev lan1; ip route add 60.50.1.3/32 dev lan1
+			c ip addr add 60.50.1.2/32 dev rtr; c ip route add 198.51.100.1 dev rtr
+			'$W/nbdhcpd' -i lan1 -s 198.51.100.1 -a 60.50.9.9 -t 300 -l '$D/fl4' -r '$D/k4' \
+				-f 02:00:00:00:00:0a=60.50.1.2 -f 02:00:00:00:00:0b=60.50.1.3 -v 2> log4 & P=\$!
+			c '$PY' -I fr4.py wait rtr 02:00:00:00:00:0a n0a >> f4
+			sleep 7; kill \$P; wait \$P
+			'$W/nbdhcpd' -i lan1 -s 198.51.100.1 -a 60.50.9.9 -t 300 -l '$D/fl4' -r '$D/k4' -v 2>> log4 & P=\$!; sleep 0.3
+			c '$PY' -I fr4.py lease rtr 02:00:00:00:00:0a nocap n0c >> f4
+			kill \$P; wait \$P; kill \$C" >/dev/null 2>&1
+		check "FORCERENEW: a router that asks (option 145) gets a nonce, one that does not gets none; key file mode 600" sh -c "
+			[ \"\$(sed -n 1,3p '$D/f4' | tr '\n' ',')\" = 'ACK 60.50.1.2 nonce,ACK 60.50.1.3 no-nonce,600,' ]"
+		check "FORCERENEW: signed with the nonce, xid 0, to the old address; its renewal a NAK, then the new address" sh -c "
+			[ \"\$(sed -n 4p '$D/f4')\" = 'FORCERENEW signed 0 NAK 60.50.9.9' ] &&
+			[ \"\$(grep -c 'DHCPFORCERENEW to 60.50.1.2 ' '$D/log4')\" = 1 ] && grep -q 'DHCPFORCERENEW: 02:00:00:00:00:0a renews' '$D/log4'"
+		check "FORCERENEW: none without a nonce (RFC 3203 section 4)" sh -c "
+			grep -q 'no DHCPFORCERENEW to 60.50.1.3 02:00:00:00:00:0b: it has no nonce' '$D/log4' &&
+			! grep -q '^DHCPFORCERENEW to 60.50.1.3 ' '$D/log4'"
+		check "FORCERENEW: a DISCOVER without option 145 drops the nonce" sh -c "
+			[ \"\$(sed -n 5p '$D/f4')\" = 'ACK 60.50.9.9 no-nonce' ] && ! grep -q '^02:00:00:00:00:0a ' '$D/k4' &&
+			grep -q '02:00:00:00:00:0a: no option 145 any more' '$D/log4'"
+	else
+		skp "FORCERENEW exchange" "no gcc, python3, ip, nsenter or user namespaces"
+	fi
+	if [ -x "$W/nbdhcp6d" ] && [ -n "$PY" ] && command -v ip >/dev/null && unshare -rnm true 2>/dev/null; then
+		cat > "$D/rc6.py" <<'EOF'
+# the router of DHCPv6 Reconfigure
+#   rc6.py lease <ifname> <DUID hex> accept|noaccept <key file>
+#     rapid commit Solicit of a prefix: "REPLY <prefix/len> key|no-key accept|-"
+#   rc6.py renew <ifname> <DUID hex> <key file> <prefix/len>
+#     a Renew without Reconfigure Accept (as RouterOS): "RENEW key|no-key"
+#   rc6.py wait <ifname> <DUID hex> <key file> <old prefix/len>
+#     waits for a Reconfigure, checks its HMAC-MD5 with the key, renews:
+#     "RECONFIGURE signed|unsigned <xid> <msg-type> <prefix/len:valid>,..." or TIMEOUT
+import hmac, random, socket, struct, sys
+mode, ifc, duid = sys.argv[1], sys.argv[2], bytes.fromhex(sys.argv[3])
+idx = socket.if_nametoindex(ifc)
+s = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
+s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+s.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, ifc.encode())
+s.bind(('::', 546)); s.settimeout(3 if mode != 'wait' else 12)
+def opt(c, d): return struct.pack('!HH', c, len(d)) + d
+def parse(b, o=4):
+    r = {}
+    while o + 4 <= len(b):
+        c, l = struct.unpack('!HH', b[o:o + 4]); r.setdefault(c, []).append((b[o + 4:o + 4 + l], o + 4)); o += 4 + l
+    return r
+def ia_pd(pfx=None):
+    d = struct.pack('!III', 1, 0, 0)
+    if pfx:
+        a, l = pfx.split('/')
+        d += opt(26, struct.pack('!IIB', 300, 300, int(l)) + socket.inet_pton(socket.AF_INET6, a))
+    return opt(25, d)
+def send(t, opts):
+    xid = random.randrange(1, 1 << 24).to_bytes(3, 'big')
+    s.sendto(bytes([t]) + xid + opt(1, duid) + opts, ('ff02::1:2', 547, 0, idx))
+    while True:
+        b, a = s.recvfrom(2000)
+        if b[1:4] == xid: return b[0], parse(b)
+def key_of(o):
+    a = o.get(11, [(b'', 0)])[0][0]
+    return a[12:28] if a[:3] == b'\x03\x01\x00' and a[11:12] == b'\x01' else None
+def prefixes(o):
+    out = []
+    for p, _ in parse(o[25][0][0], 12).get(26, []):
+        out.append('%s/%d:%d' % (socket.inet_ntop(socket.AF_INET6, p[9:25]), p[8], struct.unpack('!I', p[4:8])[0]))
+    return out
+try:
+    if mode == 'lease':
+        acc = opt(20, b'') if sys.argv[4] == 'accept' else b''
+        t, o = send(1, opt(14, b'') + acc + ia_pd())
+        k = key_of(o)
+        if k: open(sys.argv[5], 'w').write(k.hex())
+        open(sys.argv[5] + '.sid', 'w').write(o[2][0][0].hex())
+        print({7: 'REPLY', 2: 'ADVERTISE'}.get(t, t), prefixes(o)[0].rsplit(':', 1)[0],
+              'key' if k else 'no-key', 'accept' if 20 in o else '-')
+    elif mode == 'renew':
+        sid = bytes.fromhex(open(sys.argv[4] + '.sid').read())
+        t, o = send(5, opt(2, sid) + ia_pd(sys.argv[5]))
+        print('RENEW', 'key' if key_of(o) else 'no-key')
+    else:
+        key = bytes.fromhex(open(sys.argv[4]).read())
+        while True:
+            b, a = s.recvfrom(2000)
+            if b[0] == 10: break
+        q = parse(b)
+        h = q[11][0][1] + 12 if 11 in q else 0
+        ok = h and hmac.new(key, b[:h] + b'\0' * 16 + b[h + 16:], 'md5').digest() == b[h:h + 16] and q[1][0][0] == duid
+        t, o = send(5, opt(2, q[2][0][0]) + ia_pd(sys.argv[5]))
+        print('RECONFIGURE', 'signed' if ok else 'unsigned', int.from_bytes(b[1:4], 'big'), q[19][0][0][0], ','.join(prefixes(o)))
+except socket.timeout:
+    print('TIMEOUT')
+EOF
+		unshare -rnm sh -c "
+			mount -t sysfs sysfs /sys
+			ip link add lan1 type veth peer name rtr && ip link set lo up &&
+			for i in lan1 rtr all default; do echo 0 > /proc/sys/net/ipv6/conf/\$i/accept_dad; done
+			ip link set lan1 up && ip link set rtr up && ip addr add fe80::1/64 dev lan1 nodad && sleep 1
+			LL=\$(ip -6 -o addr show dev rtr scope link | sed -n 's/.*inet6 \([^/]*\).*/\1/p')
+			cd '$D'; rm -f k6 m6 l6r
+			'$W/nbdhcp6d' -i lan1 -s fe80::1 -p 2001:db8:100::/56 -L 57 -t 300 -l '$D/l6r' -r '$D/k6' & P=\$!; sleep 0.5
+			'$PY' -I rc6.py lease rtr 0003000102000000aa01 accept ka > m6
+			'$PY' -I rc6.py lease rtr 0003000102000000aa02 noaccept kb >> m6
+			'$PY' -I rc6.py renew rtr 0003000102000000aa01 ka 2001:db8:100::/57 >> m6
+			kill \$P; wait \$P; cp k6 k6a
+			'$W/nbdhcp6d' -i lan1 -s fe80::1 -p 2001:db8:200::/56 -L 57 -t 300 -l '$D/l6r' -r '$D/k6' \
+				-f 0003000102000000aa01=\$LL -f 0003000102000000aa02=\$LL -v 2> log6 & P=\$!
+			'$PY' -I rc6.py wait rtr 0003000102000000aa01 ka 2001:db8:100::/57 >> m6
+			sleep 3; kill \$P; wait \$P
+			'$W/nbdhcp6d' -i lan1 -s fe80::1 -p 2001:db8:200::/56 -L 57 -t 300 -l '$D/l6r' -r '$D/k6' -v 2>> log6 & P=\$!; sleep 0.5
+			'$PY' -I rc6.py lease rtr 0003000102000000aa01 noaccept kc >> m6
+			kill \$P; wait \$P" >/dev/null 2>&1
+		check "DHCPv6 Reconfigure: a router with Reconfigure Accept gets the key, one without gets none" sh -c "
+			[ \"\$(sed -n 1,2p '$D/m6' | tr '\n' ',')\" = 'REPLY 2001:db8:100::/57 key accept,REPLY 2001:db8:100:80::/57 no-key -,' ]"
+		check "DHCPv6 Reconfigure: a Renew without Reconfigure Accept (RouterOS) keeps the key" sh -c "
+			[ \"\$(sed -n 3p '$D/m6')\" = 'RENEW no-key' ] && grep -q '^0003000102000000aa01 ' '$D/k6a'"
+		check "DHCPv6 Reconfigure: signed with the key, xid 0, Renew; the new prefix and the old one with lifetime 0" sh -c "
+			[ \"\$(sed -n 4p '$D/m6')\" = 'RECONFIGURE signed 0 5 2001:db8:200::/57:300,2001:db8:100::/57:0' ] &&
+			[ \"\$(grep -c '^Reconfigure to ' '$D/log6')\" = 1 ] && grep -q 'Reconfigure: 0003000102000000aa01 renews' '$D/log6'"
+		check "DHCPv6 Reconfigure: none without a key" sh -c "
+			grep -q 'no Reconfigure to .* (DUID 0003000102000000aa02): it has no key' '$D/log6'"
+		check "DHCPv6 Reconfigure: a Solicit without Reconfigure Accept drops the key" sh -c "
+			[ \"\$(sed -n 5p '$D/m6')\" = 'REPLY 2001:db8:200::/57 no-key -' ] && ! grep -q '^0003000102000000aa01 ' '$D/k6' &&
+			grep -q '0003000102000000aa01: no Reconfigure Accept any more' '$D/log6'"
+	else
+		skp "DHCPv6 Reconfigure exchange" "no gcc, python3, ip or user namespaces"
+	fi
+
+	# the service: the routers of the last session with a nonce become
+	# FORCERENEW targets, a router without one takes LAN1 off and on
+	{
+		echo "OLD4='$D/old4' KEYS4='$D/keys4' RENEW_MAX=2 RENEW_WAIT=8 PORT=lan1 RENEW_MACS='' RENEW_IPS='' POOL='60.50.9.9'"
+		echo "hb_reconf_on() { :; }; log() { echo \"log \$*\"; }; rule_set() { echo \"rule \$*\"; }; ip() { echo \"ip \$*\"; }"
+		sed -n '/^renew_plan() {/,/^}/p' "$HBX"
+		echo 'renew_plan; echo "rc=$? extra=$DHCP_EXTRA macs=$RENEW_MACS"'
+	} > "$D/plan.sh"
+	printf '%s\n' "replay 1" "02:00:00:00:00:0a 00112233445566778899aabbccddeeff" > "$D/keys4"
+	printf '%s\n' "02:00:00:00:00:0a 60.50.1.2" "02:00:00:00:00:0c 60.50.9.9" > "$D/old4"
+	check "service: a router with a nonce becomes a FORCERENEW target, its old address routed to LAN1 while it waits" sh -c "
+		out=\$('$BB' sh '$D/plan.sh') && echo \"\$out\" | grep -qx 'rc=0 extra= -f 02:00:00:00:00:0a=60.50.1.2 macs= 02:00:00:00:00:0a' &&
+		echo \"\$out\" | grep -qx 'ip route replace 60.50.1.2/32 dev lan1' && echo \"\$out\" | grep -qx 'rule 60.50.1.2/32' &&
+		[ ! -f '$D/old4' ]"
+	printf '%s\n' "02:00:00:00:00:0a 60.50.1.2" "02:00:00:00:00:0b 60.50.1.3" > "$D/old4"
+	check "service: a router without a nonce: no FORCERENEW, LAN1 off and on" sh -c "
+		out=\$('$BB' sh '$D/plan.sh') && echo \"\$out\" | grep -qx 'rc=1 extra= macs=' &&
+		echo \"\$out\" | grep -q 'no FORCERENEW to 02:00:00:00:00:0b: no nonce'"
+	check "service: LAN1 stays on while PPPoE is down only with Reconfigure; nbdhcpd and nbdhcp6d get the key files" sh -c "
+		grep -q 'hb_reconf_on && \[ \"\$ST\" = up \] && keep=1' '$HBX' && grep -q 'args=\"\$args -r \$KEYS4\"' '$HBX' &&
+		grep -q 'args=\"\$args -r \$KEYS6\"' '$HBX'"
 	if [ -f "$st/usr/libexec/nijika/nbdhcpd" ]; then
 		check "stage: nbdhcpd static aarch64, service enabled" sh -c "
 			readelf -h '$st/usr/libexec/nijika/nbdhcpd' | grep -q AArch64 &&

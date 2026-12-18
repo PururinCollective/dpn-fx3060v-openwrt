@@ -49,6 +49,14 @@
 #   LAN1 off (the routers see the link go down and ask again), the DHCP
 #   server stopped, the leases cleared (the static leases of a routed
 #   subnet kept), the routes removed.
+# Reconfigure (nijika.halfbridge.reconfigure): LAN1 stays on while PPPoE is
+#   down. At the next session, a router whose address is not given any more
+#   gets a DHCPv4 FORCERENEW from nbdhcpd (-f), and LAN1 goes off and on only
+#   when it does not renew within RENEW_WAIT seconds, or when a router has
+#   no nonce (it did not ask for one: no FORCERENEW without authentication).
+#   A router whose prefix is gone gets a DHCPv6 Reconfigure from nbdhcp6d
+#   (-f); without an answer it gets the new prefix at its next renewal. The
+#   nonces and keys (KEYS4, KEYS6) stay over a restart of the service.
 # Boot: /tmp is empty, so are the static leases.
 # Stop (Router role, a settings change): the PPPoE address back on ppp<n>,
 #   LAN1 back in br0 with its switch port on, rules and addresses removed.
@@ -68,6 +76,12 @@ PINS6=$HB_DIR/pins6
 LEASES6=$HB_DIR/leases6
 PIDF6=$HB_DIR/nbdhcp6d.pid
 LIFE6=$HB_DIR/lifetimes6
+KEYS4=$HB_DIR/keys4		# nonces of FORCERENEW (nbreconf.h)
+KEYS6=$HB_DIR/keys6		# reconfigure keys of DHCPv6
+OLD4=$HB_DIR/leases.old		# "<MAC> <address>": leases of the last session
+OLD6=$HB_DIR/leases6.old	# "<DUID> <link-local>": leases of the last prefix
+RENEW_WAIT=8			# seconds a router has to renew after the FORCERENEW
+RENEW_MAX=16			# FORCERENEW targets of nbdhcpd, the others: LAN1 off and on
 HB_LL=fe80::1		# IPv6 gateway on LAN1
 CMDF=$HB_DIR/cmd
 EVENT=$RTK/var/nijika/halfbridge.event
@@ -83,6 +97,7 @@ log() { logger -t nijika-halfbridge "$*"; }
 ST=down PORT="" PPP="" WANIP="" GW="" SUBNET="" SUBNET_ERR="" SUBNET_WARN="" POOL="" SINCE=""
 P6="" P6LEN="" V6DEF=""
 DHCPSIG="" FWSIG="" SW="" DHCP6SIG="" FW6SIG=""
+DHCP_EXTRA="" RENEW_AT="" RENEW_MACS="" RENEW_IPS=""
 
 state_load() {
 	[ -f "$STATE" ] || return 0
@@ -355,13 +370,107 @@ dhcp_start() {
 	for a in $(dhcp_dns); do args="$args -d $a"; done
 	read -r mtu < "/sys/class/net/$PPP/mtu" 2>/dev/null
 	case "$mtu" in ''|*[!0-9]*) ;; *) [ "$mtu" -ge 1500 ] || args="$args -m $mtu" ;; esac
-	[ "$args" = "$DHCPSIG" ] && dhcp_pid >/dev/null && return 0
+	! hb_reconf_on || args="$args -r $KEYS4"
+	[ "$args" = "$DHCPSIG" ] && [ -z "$DHCP_EXTRA" ] && dhcp_pid >/dev/null && return 0
 	dhcp_stop
 	[ -x "$NBDHCPD" ] || { log "$NBDHCPD not found: no DHCP server on LAN1"; return 1; }
+	# DHCP_EXTRA: the FORCERENEW targets of this start only (renew_plan)
 	# shellcheck disable=SC2086
-	"$NBDHCPD" $args </dev/null >/dev/null 2>&1 &
+	"$NBDHCPD" $args $DHCP_EXTRA </dev/null >/dev/null 2>&1 &
 	echo $! > "$PIDF"
-	DHCPSIG=$args
+	DHCPSIG=$args DHCP_EXTRA=""
+}
+
+# --- Reconfigure ------------------------------------------------------------------
+
+# the leases of nbdhcpd that have not ended, "<MAC> <address>" to OLD4
+old4_keep() {
+	local now exp mac a rest
+	now=$(date +%s)
+	[ -f "$LEASES" ] || return 0
+	while read -r exp mac a rest; do
+		case "$exp" in ''|*[!0-9]*) continue ;; esac
+		[ "$exp" -gt "$now" ] && echo "$mac $a"
+	done < "$LEASES" >> "$OLD4"
+}
+
+# the routers of OLD4 whose address is not in POOL: FORCERENEW targets of the
+# next start of nbdhcpd (DHCP_EXTRA), their old addresses routed to LAN1
+# while it waits, so the FORCERENEW reaches them and their renewal comes
+# back. Return 1 when LAN1 has to go off and on instead: a router without a
+# nonce, or more than RENEW_MAX routers.
+renew_plan() {
+	local mac a bare="" n=0
+	DHCP_EXTRA=""
+	if [ -f "$OLD4" ] && hb_reconf_on; then
+		while read -r mac a; do
+			case " $POOL $RENEW_IPS " in *" $a "*) continue ;; esac
+			if [ $n -lt $RENEW_MAX ] && grep -q "^$mac " "$KEYS4" 2>/dev/null; then
+				DHCP_EXTRA="$DHCP_EXTRA -f $mac=$a"
+				RENEW_MACS="$RENEW_MACS $mac" RENEW_IPS="$RENEW_IPS $a"
+				n=$((n + 1))
+			else
+				bare="$bare $mac"
+			fi
+		done < "$OLD4"
+	fi
+	rm -f "$OLD4"
+	if [ -n "$bare" ]; then
+		log "no FORCERENEW to${bare}: no nonce (allow-reconfigure off), LAN1 goes off and on"
+		RENEW_MACS="" RENEW_IPS="" DHCP_EXTRA=""
+		return 1
+	fi
+	[ -n "$RENEW_MACS" ] || return 0
+	RENEW_AT=$(( $(date +%s) + RENEW_WAIT ))
+	for a in $RENEW_IPS; do
+		ip route replace "$a/32" dev "$PORT"
+		rule_set "$a/32"
+	done
+	return 0
+}
+
+# the old addresses go from LAN1
+renew_end() {
+	local a
+	for a in $RENEW_IPS; do
+		case " $POOL " in *" $a "*) continue ;; esac
+		ip route del "$a/32" dev "$PORT" 2>/dev/null
+		rule_del "$a/32"
+	done
+	RENEW_AT="" RENEW_MACS="" RENEW_IPS=""
+}
+
+# <MAC> has a lease of an address of POOL (nbdhcpd writes the lease file at
+# each DHCPACK)
+renewed() {
+	awk -v m="$1" -v now="$(date +%s)" -v pool=" $POOL " \
+		'$2 == m && $1 > now && index(pool, " " $3 " ") { f = 1 } END { exit !f }' "$LEASES" 2>/dev/null
+}
+
+# while the FORCERENEW waits: done when every router renewed, LAN1 off and
+# on when one did not within RENEW_WAIT
+renew_check() {
+	local mac late=""
+	[ -n "$RENEW_AT" ] || return 0
+	for mac in $RENEW_MACS; do
+		renewed "$mac" || late="$late $mac"
+	done
+	if [ -z "$late" ]; then
+		log "FORCERENEW: the routers renewed, LAN1 stayed on"
+		renew_end
+		return 0
+	fi
+	[ "$(date +%s)" -ge "$RENEW_AT" ] || return 0
+	log "${late# } did not renew after the FORCERENEW: LAN1 goes off and on"
+	renew_end
+	bounce
+}
+
+# LAN1 off and on: the routers see the link go down and ask again
+bounce() {
+	swport off
+	sleep 4
+	swport on
 }
 
 # --- IPv6 -----------------------------------------------------------------------
@@ -491,7 +600,16 @@ dhcp6_stop() {
 # IPv6 of LAN1 gone: the routers get a last advertisement with router
 # lifetime 0, their routes go
 v6_stop() {
+	local now exp duid pfx ll pin
 	dhcp6_stop
+	# Reconfigure: the routers of this prefix, for the server of the next one
+	if hb_reconf_on && [ -s "$LEASES6" ]; then
+		now=$(date +%s)
+		while read -r exp duid _ pfx ll pin; do
+			case "$exp" in ''|*[!0-9]*) continue ;; esac
+			[ "$exp" -gt "$now" ] && [ "$ll" != - ] && echo "$duid $ll"
+		done < "$LEASES6" > "$OLD6"
+	fi
 	if [ -n "$P6" ]; then
 		rule6_del to "$P6"
 		rule6_del from "$P6"
@@ -509,7 +627,7 @@ v6_stop() {
 # running server reads again on SIGHUP (a restart would send the last
 # router advertisement and take the routes away)
 v6_sync() {
-	local l p="" pu vu d a mtu args pid life=""
+	local l p="" pu vu d a mtu args pid life="" extra="" duid ll
 	if hb_ipv6_on && l=$(v6_lease); then
 		# shellcheck disable=SC2086
 		set -- $l
@@ -532,6 +650,7 @@ v6_sync() {
 	for a in $(v6_dns "$d"); do args="$args -d $a"; done
 	read -r mtu < "/sys/class/net/$PPP/mtu" 2>/dev/null
 	case "$mtu" in ''|*[!0-9]*) ;; *) [ "$mtu" -ge 1500 ] || args="$args -m $mtu" ;; esac
+	! hb_reconf_on || args="$args -r $KEYS6"
 	state_save
 	if [ "$(cat "$LIFE6" 2>/dev/null)" != "$pu $vu" ]; then
 		echo "$pu $vu" > "$LIFE6"
@@ -543,8 +662,16 @@ v6_sync() {
 	fi
 	dhcp6_stop
 	[ -x "$NBDHCP6D" ] || { log "$NBDHCP6D not found: no IPv6 on LAN1"; return 1; }
+	# Reconfigure: the routers of the last prefix renew at once
+	if [ -f "$OLD6" ] && hb_reconf_on; then
+		while read -r duid ll; do
+			case "$duid" in ''|*[!0-9a-f]*) continue ;; esac
+			case "$ll" in fe80:*) extra="$extra -f $duid=$ll" ;; esac
+		done < "$OLD6"
+	fi
+	rm -f "$OLD6"
 	# shellcheck disable=SC2086
-	"$NBDHCP6D" $args </dev/null >/dev/null 2>&1 &
+	"$NBDHCP6D" $args $extra </dev/null >/dev/null 2>&1 &
 	echo $! > "$PIDF6"
 	DHCP6SIG=$args
 }
@@ -570,11 +697,13 @@ ppp_swap() { # <PPPoE address> <gateway>
 }
 
 up() { # <PPPoE address> <gateway>
-	local old="$WANIP"
+	local old="$WANIP" flap=""
 	ppp_swap "$1" "$2"
 
 	if [ -n "$old" ] && [ "$old" != "$1" ]; then
 		ip route del "$old/32" dev "$PORT" 2>/dev/null
+		# Reconfigure: the routers of the address before get a FORCERENEW
+		! hb_reconf_on || old4_keep
 		# the address of the single address mode changed: its lease goes
 		[ -n "$SUBNET" ] || rm -f "$LEASES"
 	fi
@@ -584,8 +713,13 @@ up() { # <PPPoE address> <gateway>
 	lan_prepare
 	lan_routes
 	fw_apply
+	renew_plan || flap=1
 	dhcp_start
 	v6_sync
+	if [ -n "$flap" ] && [ "$SW" = on ]; then
+		swport off
+		sleep 4
+	fi
 	swport on
 	[ "$ST" = up ] && [ "$old" = "$WANIP" ] || log "up: $WANIP${SUBNET:+ and $SUBNET} on LAN1 via $HB_ADDR (ISP gateway ${GW:-none})"
 	[ "$ST" = up ] || SINCE=$(date +%s)
@@ -594,13 +728,19 @@ up() { # <PPPoE address> <gateway>
 }
 
 down() {
-	swport off
+	local keep=""
+	# Reconfigure: the routers keep the link, and hear of a new address by
+	# FORCERENEW and of a new prefix by Reconfigure
+	hb_reconf_on && [ "$ST" = up ] && keep=1
+	[ -n "$keep" ] || swport off
+	renew_end
 	dhcp_stop
+	[ -z "$keep" ] || old4_keep
 	v6_stop
 	lan_unroute
 	rm -f "$LEASES"
 	if [ "$ST" = up ]; then
-		log "down: PPPoE session of $PPP ended, LAN1 off until it is up again"
+		log "down: PPPoE session of $PPP ended, $([ -n "$keep" ] && echo 'LAN1 stays on (Reconfigure)' || echo 'LAN1 off until it is up again')"
 		[ -n "$SUBNET" ] || WANIP=""
 	fi
 	ST=down SINCE=$(date +%s)
@@ -632,7 +772,7 @@ teardown() {
 	fi
 	SW=""
 	swport on
-	rm -f "$STATE" "$LEASES" "$LEASES6" "$CMDF"
+	rm -f "$STATE" "$LEASES" "$LEASES6" "$CMDF" "$OLD4" "$OLD6"
 	log "stopped: LAN1 back in the LAN of this device"
 }
 
@@ -641,7 +781,8 @@ teardown() {
 do_clear() {
 	dhcp_stop
 	dhcp6_stop
-	rm -f "$PINS" "$LEASES" "$PINS6" "$LEASES6"
+	renew_end
+	rm -f "$PINS" "$LEASES" "$PINS6" "$LEASES6" "$OLD4" "$OLD6"
 	log "static leases and leases of LAN1 cleared"
 	if [ "$ST" = up ]; then
 		swport off
@@ -736,6 +877,7 @@ run() {
 		# the stock stack may put LAN1 back in br0 (a WAN or LAN change)
 		[ -e "/sys/class/net/br0/brif/$PORT" ] && ip link set dev "$PORT" nomaster
 		[ "$cmd" = clear ] && do_clear
+		[ "$ST" = up ] && renew_check
 		[ $((n % 30)) = 0 ] && hook
 		n=$((n + 1))
 		sleep 2 &
@@ -817,6 +959,7 @@ status() {
 			json_close_object
 		done < "$HB_DIR/leases.$$"
 		json_close_array
+		json_add_boolean reconfigure "$(hb_reconf_on && echo 1 || echo 0)"
 		json_add_boolean ipv6 "$(hb_ipv6_on && echo 1 || echo 0)"
 		json_add_string ipv6_prefix "$P6"
 		json_add_int ipv6_length "${P6LEN:-0}"
@@ -853,6 +996,11 @@ status() {
 	fi
 	[ -z "$SUBNET_WARN" ] || echo "                    $SUBNET_WARN"
 	echo "lease time        : $(hb_lease_time) s"
+	if hb_reconf_on; then
+		echo "Reconfigure       : on (FORCERENEW, DHCPv6 Reconfigure; LAN1 stays on)"
+	else
+		echo "Reconfigure       : off (LAN1 off while PPPoE is down)"
+	fi
 	[ -z "$POOL" ] || echo "addresses         : $POOL"
 	echo "DHCP server       : $([ $running = 1 ] && echo running || echo stopped)"
 	while read -r mac ip exp pin host; do
