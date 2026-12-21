@@ -1855,7 +1855,7 @@ logger() { shift 4; echo "\$*" >> "$D/log"; }
 EOF
 		sed '/^case "\$1" in$/,$d' "$TOP/package/nijika/files/usr/libexec/nijika/redial" |
 			sed -e '/^\. \/usr\/lib\/nijika\/common.sh/d' -e "s#/usr/lib/nijika/#$LIB/#" \
-				-e "s#^RD_DIR=.*#RD_DIR='$D/run'#" -e "s#/usr/share/libubox/#$st&#"
+				-e "s#/usr/share/libubox/#$st&#" -e "s#^STATE=#RD_DIR='$D/run'; STATE=#"
 		cat <<EOF
 mib_get() { sed -n "s/^\$1=//p" "$D/mib"; }
 vendor_up() { :; }
@@ -1961,6 +1961,81 @@ EOF
 		both is 'matched 175.140.1.1 175.136.0.0/13 0' "go 3; $r" downs 0 0
 	printf 'ST=down\nWANIP=175.140.1.1\n' > "$D/hb/state"
 	check "PPPoE Half-Bridge down: no address, 198.51.100.1 never" is '' wan_addr
+	echo 175.140.2.2 > "$D/hb/swap"
+	check "PPPoE Half-Bridge: the address while the service moves it to LAN1" is 175.140.2.2 wan_addr
+	rm -f "$D/hb/swap"; fresh
+	check "PPPoE Half-Bridge: an address missing for a moment is not a new session" both is 'kept 118.100.1.1 3' \
+		"ST=kept IP=118.100.1.1 SEEN=118.100.1.1 TRIES=3
+		sleep() { printf 'ST=up\nWANIP=118.100.1.1\n' > '$D/hb/state'; }
+		go 5; echo \$ST \$IP \$TRIES" downs 0 0
+
+	# rd_hold: which address PPPoE Half-Bridge gives to LAN1
+	hold() { # ST IP [settings]
+		mkdir -p "$D/run"; printf 'ST=%s\nIP=%s\n' "$1" "$2" > "$D/run/state"
+		setup 175.136.0.0/13 3 5; printf '%s\n' nijika.redial.enabled=1 $3 >> "$D/uci"
+		"$D/svc" 'rd_hold 1.2.3.4 && echo wait || echo go'
+	}
+	check "PPPoE Half-Bridge waits: re-dial not finished, or finished with another address" \
+		[ "$(for s in 'wait ' 'closing 1.2.3.4' 'dialing 1.2.3.4' 'matched 1.2.3.5' 'kept 1.2.3.5'; do hold "${s% *}" "${s#* }"; done | sort | uniq -c | tr -d ' ')" = 5wait ]
+	check "PPPoE Half-Bridge goes on: matched, used up, no prefix, not PPPoE, Mesh Node, off" \
+		[ "$( { for s in 'matched 1.2.3.4' 'kept 1.2.3.4' 'noprefix ' 'nopppoe '; do hold "${s% *}" "${s#* }"; done
+			hold wait '' nijika.vendor.easymesh=agent; sed -i /enabled/d "$D/uci"; "$D/svc" 'rd_hold 1.2.3.4 && echo wait || echo go'; } | sort | uniq -c | tr -d ' ')" = 6go ]
+
+	# both services: session() of PPPoE Half-Bridge with an up() and down()
+	# that move the address between ppp0 and LAN1
+	{
+		cat "$D/svc.sh"
+		sed -n '/^session() {/,/^}/p;/^HOLD_MAX=/p' "$TOP/package/nijika/files/usr/libexec/nijika/halfbridge"
+		cat <<EOF
+rd_pid() { [ -z "\$DEAD" ] && echo 1; }
+log() { :; }
+state_hb() { printf 'ST=%s\nWANIP=%s\n' "\$1" "\$2" > '$D/hb/state'; }
+up() { echo "\$1" >> '$D/hb/calls'; : > '$D/hb/dummy'; state_hb up "\$1"; }
+down() { rm -f '$D/hb/dummy'; state_hb down; }
+raw() { sed -n "\${NEXT}p" '$D/isp' | grep . || tail -n 1 '$D/isp'; }
+alive() { [ \$CLOCK -ge \$FROM ] && [ \$CLOCK -lt \$TO ]; }
+# 198.51.100.1 stays on ppp0 after the session until the service sees it
+ip() {
+	if [ -f '$D/hb/dummy' ]; then echo "9: ppp0    inet 198.51.100.1 peer 10.0.0.1/32 scope global ppp0"
+	elif alive; then echo "9: ppp0    inet \$(raw) peer 10.0.0.1/32 scope global ppp0"; fi
+}
+hb() { # one pass of the loop of run() in PPPoE Half-Bridge
+	local me=\$ST
+	ST=\$(sed -n 's/^ST=//p' '$D/hb/state' 2>/dev/null); ST=\${ST:-down}
+	if ! alive || [ "\$SESSION" != "\$FROM" ]; then
+		[ "\$ST" = down ] || { ( down ); ST=down; }
+		SESSION=\$FROM
+	fi
+	if alive && [ ! -f '$D/hb/dummy' ]; then state_save() { :; }; session "\$(raw)" 10.0.0.1; fi
+	ST=\$me
+	state_save() { printf '%s\n' "ST=\$ST" "IP=\$IP" > "\$STATE"; }
+}
+both() { local n=0; mkdir -p '$D/run'; while [ \$n -lt "\$1" ]; do step; hb; pause 2; n=\$((n + 1)); done; }
+HOLD="" HOLD_N=0 DEAD="" SESSION=0
+state_save() { printf '%s\n' "ST=\$ST" "IP=\$IP" > "\$STATE"; }
+EOF
+	} > "$D/hb.sh"
+	hbrun() { # output, commands, addresses on LAN1, down, up
+		fresh; rm -f "${D:?}/hb/calls" "${D:?}/hb/dummy"; : > "$D/hb/calls"
+		[ "$("$BB" sh -c ". '$D/hb.sh'; $2")" = "$1" ] && [ "$(echo $(cat "$D/hb/calls"))" = "$3" ] && downs "$4" "$5"
+	}
+	setup 175.136.0.0/13 3 5; echo nijika.redial.enabled=1 >> "$D/uci"
+	printf '%s\n' 118.100.1.1 60.50.2.2 175.140.12.14 118.100.3.3 > "$D/isp"
+	check "with PPPoE Half-Bridge: LAN1 gets the wanted address only, once" \
+		hbrun 'matched 175.140.12.14 2' 'both 200; echo $ST $IP $TRIES' 175.140.12.14 2 2
+	printf '%s\n' 118.100.1.1 118.100.1.2 118.100.1.3 118.100.1.4 > "$D/isp"
+	check "with PPPoE Half-Bridge: re-dials used up, LAN1 gets the last address, no other round" \
+		hbrun 'kept 118.100.1.4 3' 'both 600; echo $ST $IP $TRIES' 118.100.1.4 3 3
+	printf '%s\n' 175.140.1.1 118.100.1.1 175.140.1.3 > "$D/isp"
+	check "with PPPoE Half-Bridge: the ISP ends the session, LAN1 waits for the wanted address again" \
+		hbrun 'matched 175.140.1.3 1' 'both 30; NEXT=2 FROM=$((CLOCK + 9)); both 60; echo $ST $IP $TRIES' '175.140.1.1 175.140.1.3' 1 1
+	echo 118.100.1.1 > "$D/isp"
+	check "with PPPoE Half-Bridge: no PPPoE Re-dial service for 60 s, LAN1 gets the address" \
+		hbrun '' 'DEAD=1; n=0; while [ $n -lt 29 ]; do hb; n=$((n + 1)); done; [ -s "'"$D/hb/calls"'" ] && echo early; hb; hb' 118.100.1.1 0 0
+	setup 175.136.0.0/13 3 5; fresh
+	check "PPPoE Half-Bridge: every new address goes through session()" sh -c "
+		! grep -q '^[[:space:]]*up \"\$PUB\"' '$TOP/package/nijika/files/usr/libexec/nijika/halfbridge' &&
+		grep -q '^[[:space:]]*session \"\$PUB\" \"\$PGW\"' '$TOP/package/nijika/files/usr/libexec/nijika/halfbridge'"
 
 	printf '%s\n' ATM_VC_TBL.0.ChannelMode=2 ATM_VC_TBL.0.ifIndex=65792 > "$D/mib"
 	check "PON_0: PPP unit from the ifIndex" is ppp1 'ppp_find; echo $PPP'
@@ -1971,6 +2046,7 @@ EOF
 
 	# the init script: which settings start the service
 	cat > "$D/init.sh" <<EOF
+uci() { [ "\$2" = get ] && [ -z "\$NOSECTION" ] && { echo redial; return; }; [ "\$2" != batch ] || cat; }
 config_load() { :; }
 config_get() { eval "\$1=\\\${CFG_\$2_\$3:-\$4}"; }
 config_get_bool() { config_get "\$@"; }
@@ -1984,6 +2060,8 @@ EOF
 	check "service: off by default, on with the settings in the instance, not in Bridge Mode or as a Mesh Node" \
 		[ "$(svc '')|$(svc 'CFG_redial_enabled=1;')|$(svc 'CFG_redial_enabled=1; CFG_bridge_enabled=1;')|$(svc 'CFG_redial_enabled=1; CFG_vendor_easymesh=agent;')" = \
 			'|start REDIAL_SETTINGS=175.136.0.0/13 60.48.0.0/14|15|5 ||' ]
+	check "service: a missing nijika.redial (restored older backup) is added, off" \
+		[ "$(svc 'NOSECTION=1;')" = "set nijika.redial=redial set nijika.redial.enabled='0' set nijika.redial.max_tries='15' set nijika.redial.delay='5' commit nijika " ]
 	check "shipped off without a prefix, added on upgrade, service enabled at build" sh -c "
 		sed -n \"/^config redial 'redial'/,/^config ui/p\" '$TOP/package/nijika-base/files/etc/config/nijika' > '$D/cfg' &&
 		grep -q \"option enabled '0'\" '$D/cfg' && ! grep -q '^	list prefix' '$D/cfg' &&

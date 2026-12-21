@@ -30,6 +30,10 @@
 #            its addresses (BCP 38), not to or from br0; everything else to
 #            and from LAN1 passes (no NAT, no SPI). TCP MSS clamped to the
 #            PPP MTU.
+# With PPPoE Re-dial (nijika.redial): LAN1 gets a new PPPoE address after that
+# service has finished with it (rd_hold, redial.sh): it is in a wanted prefix,
+# or the re-dials are used up. Until then the address stays on ppp<n> and the
+# state is down.
 # IPv6 (nijika.halfbridge.ipv6, default on), while the PPPoE session is up
 # and the stock DHCPv6 client (dhclient -6) has a delegated prefix from the
 # ISP (/var/run/dhcpcV6.leases.<ppp>):
@@ -65,6 +69,7 @@
 . /usr/lib/nijika/apply.sh
 . /usr/lib/nijika/bridge.sh
 . /usr/lib/nijika/halfbridge.sh
+. /usr/lib/nijika/redial.sh
 
 NBDHCPD=/usr/libexec/nijika/nbdhcpd
 NBDHCP6D=/usr/libexec/nijika/nbdhcp6d
@@ -84,6 +89,8 @@ RENEW_WAIT=8			# seconds a router has to renew after the FORCERENEW
 RENEW_MAX=16			# FORCERENEW targets of nbdhcpd, the others: LAN1 off and on
 HB_LL=fe80::1		# IPv6 gateway on LAN1
 CMDF=$HB_DIR/cmd
+SWAPF=$HB_DIR/swap	# the PPPoE address while up() moves it (read by redial)
+HOLD_MAX=60		# seconds to wait for a PPPoE Re-dial service that does not run
 EVENT=$RTK/var/nijika/halfbridge.event
 HOOK_TAG="# nijika-halfbridge"
 RULE_PREF=27000		# ahead of the stock policy routing rules (27900-30000)
@@ -97,14 +104,14 @@ log() { logger -t nijika-halfbridge "$*"; }
 ST=down PORT="" PPP="" WANIP="" GW="" SUBNET="" SUBNET_ERR="" SUBNET_WARN="" POOL="" SINCE=""
 P6="" P6LEN="" V6DEF=""
 DHCPSIG="" FWSIG="" SW="" DHCP6SIG="" FW6SIG=""
-DHCP_EXTRA="" RENEW_AT="" RENEW_MACS="" RENEW_IPS=""
+DHCP_EXTRA="" RENEW_AT="" RENEW_MACS="" RENEW_IPS="" HOLD="" HOLD_N=0
 
 state_load() {
 	[ -f "$STATE" ] || return 0
 	# KEY=VALUE lines written by state_save (addresses, names, numbers)
 	while IFS='=' read -r k v; do
 		case "$k" in
-			ST|PORT|PPP|WANIP|GW|SUBNET|SUBNET_ERR|SUBNET_WARN|POOL|SINCE|P6|P6LEN|V6DEF) eval "$k=\$v" ;;
+			ST|PORT|PPP|WANIP|GW|SUBNET|SUBNET_ERR|SUBNET_WARN|POOL|SINCE|P6|P6LEN|V6DEF|HOLD) eval "$k=\$v" ;;
 		esac
 	done < "$STATE"
 }
@@ -125,6 +132,7 @@ state_save() {
 		echo "P6=$P6"
 		echo "P6LEN=$P6LEN"
 		echo "V6DEF=$V6DEF"
+		echo "HOLD=$HOLD"
 	} > "$STATE.tmp" && mv "$STATE.tmp" "$STATE"
 }
 
@@ -698,6 +706,8 @@ ppp_swap() { # <PPPoE address> <gateway>
 
 up() { # <PPPoE address> <gateway>
 	local old="$WANIP" flap=""
+	HOLD="" HOLD_N=0
+	echo "$1" > "$SWAPF"
 	ppp_swap "$1" "$2"
 
 	if [ -n "$old" ] && [ "$old" != "$1" ]; then
@@ -725,6 +735,24 @@ up() { # <PPPoE address> <gateway>
 	[ "$ST" = up ] || SINCE=$(date +%s)
 	ST=up
 	state_save
+	rm -f "$SWAPF"
+}
+
+# a PPPoE address on ppp<n>: to LAN1, or not yet (PPPoE Re-dial)
+session() { # <PPPoE address> <gateway>
+	if rd_hold "$1"; then
+		if rd_pid >/dev/null; then HOLD_N=0; else HOLD_N=$((HOLD_N + 1)); fi
+		if [ $((HOLD_N * 2)) -lt $HOLD_MAX ]; then
+			[ "$ST" = down ] || down
+			if [ "$HOLD" != 1 ]; then
+				HOLD=1
+				log "waiting for PPPoE Re-dial, LAN1 follows after it"
+				state_save
+			fi
+			return 0
+		fi
+	fi
+	up "$1" "$2"
 }
 
 down() {
@@ -772,7 +800,7 @@ teardown() {
 	fi
 	SW=""
 	swport on
-	rm -f "$STATE" "$LEASES" "$LEASES6" "$CMDF" "$OLD4" "$OLD6"
+	rm -f "$STATE" "$LEASES" "$LEASES6" "$CMDF" "$OLD4" "$OLD6" "$SWAPF"
 	log "stopped: LAN1 back in the LAN of this device"
 }
 
@@ -841,7 +869,8 @@ run() {
 	# IPv6 of a stopped daemon goes; up sets it again
 	if [ -n "$P6" ] || [ "$V6DEF" = 1 ]; then v6_stop; fi
 	ST=down
-	SW=""
+	SW="" HOLD=""
+	rm -f "$SWAPF"
 	trap 'teardown; exit 0' TERM INT
 	lan_prepare
 	swport off
@@ -861,7 +890,7 @@ run() {
 		else
 			[ "$ev" = down ] && [ "$ST" = up ] && down
 			if [ -n "$PUB" ]; then
-				up "$PUB" "$PGW"
+				session "$PUB" "$PGW"
 			elif [ "$ST" = up ] && [ "$DUM" != 1 ]; then
 				down
 			elif [ "$ST" = up ] && [ $((n % 5)) = 0 ]; then
@@ -932,6 +961,7 @@ status() {
 		# the role needs PON_0 as a PPPoE connection
 		vendor_up && json_add_boolean pppoe "$([ "$(mib_get "ATM_VC_TBL.$HB_WAN.ChannelMode")" = 2 ] && echo 1 || echo 0)"
 		json_add_string state "$( [ -f "$STATE" ] && echo "$ST" || echo stopped)"
+		json_add_boolean redial_wait "$([ "$ST" = down ] && [ "$HOLD" = 1 ] && rd_on && echo 1 || echo 0)"
 		json_add_string since "$SINCE"
 		json_add_string port "$PORT"
 		json_add_string ppp "$PPP"
@@ -982,6 +1012,7 @@ status() {
 	fi
 	echo "PPPoE Half-Bridge : $(hb_on && echo on || echo off)"
 	echo "state             : $( [ -f "$STATE" ] && echo "$ST" || echo stopped)"
+	[ "$ST" != down ] || [ "$HOLD" != 1 ] || ! rd_on || echo "                    waiting for PPPoE Re-dial (nijika redial)"
 	[ -z "$PPP" ] || echo "PPP interface     : $PPP"
 	[ -z "$PORT" ] || echo "LAN1 interface    : $PORT"
 	[ -z "$WANIP" ] || echo "PPPoE address     : $WANIP (ISP gateway ${GW:-none})"

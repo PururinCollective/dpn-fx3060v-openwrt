@@ -31,7 +31,6 @@
 . /usr/lib/nijika/halfbridge.sh
 . /usr/lib/nijika/redial.sh
 
-RD_DIR=/tmp/nijika/redial
 STATE=$RD_DIR/state
 PIDF=$RD_DIR/pid
 CLOSE_MAX=30	# seconds for the address to go after `spppctl down`
@@ -87,8 +86,16 @@ ppp_find() {
 }
 
 # the PPPoE address of PON_0. In PPPoE Half-Bridge it is on LAN1 and ppp<n>
-# has 198.51.100.1: the address comes from the state of that service.
+# has 198.51.100.1: the address comes from the files of that service, `swap`
+# while it moves the address, then `state`. An address that is missing for a
+# moment would begin a new round: a second look before the answer is "none".
 wan_addr() {
+	wan_look || { sleep 1; wan_look; }
+	return 0
+}
+
+# return 1: 198.51.100.1 only, and PPPoE Half-Bridge has no address for it
+wan_look() {
 	local a dum=""
 	[ -n "$PPP" ] || return 0
 	for a in $(ip -4 -o addr show dev "$PPP" 2>/dev/null |
@@ -100,9 +107,11 @@ wan_addr() {
 			return 0
 		fi
 	done
-	[ -n "$dum" ] && grep -qx ST=up "$HB_DIR/state" 2>/dev/null &&
-		sed -n 's/^WANIP=//p' "$HB_DIR/state"
-	return 0
+	[ -n "$dum" ] || return 0
+	a=$(cat "$HB_DIR/swap" 2>/dev/null)
+	[ -n "$a" ] || ! grep -qx ST=up "$HB_DIR/state" 2>/dev/null ||
+		a=$(sed -n 's/^WANIP=//p' "$HB_DIR/state")
+	[ -n "$a" ] && echo "$a"
 }
 
 dial() { # up|down
@@ -247,13 +256,6 @@ run() {
 	done
 }
 
-daemon_pid() {
-	local pid
-	read -r pid 2>/dev/null < "$PIDF" || return 1
-	case "$pid" in ''|*[!0-9]*) return 1 ;; esac
-	grep -q redial "/proc/$pid/cmdline" 2>/dev/null && echo "$pid"
-}
-
 state_text() {
 	case "$1" in
 		wait) echo "waiting for a PPPoE address" ;;
@@ -269,7 +271,7 @@ state_text() {
 
 status() {
 	local running=0 role a p
-	[ -f "$PIDF" ] && daemon_pid >/dev/null && running=1
+	[ -f "$PIDF" ] && rd_pid >/dev/null && running=1
 	rd_load
 	if [ $running = 1 ]; then state_load; else ST=stopped; fi
 	role=$(rd_role)
@@ -314,7 +316,7 @@ case "$1" in
 	run) run ;;
 	status) status "$2" ;;
 	again)
-		pid=$(daemon_pid) || { echo "the PPPoE Re-dial service does not run" >&2; exit 1; }
+		pid=$(rd_pid) || { echo "the PPPoE Re-dial service does not run" >&2; exit 1; }
 		kill -USR1 "$pid"
 		;;
 	*)

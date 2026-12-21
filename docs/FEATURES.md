@@ -271,9 +271,12 @@ limitations of stage 1.
     other WAN connections (VoIP, IPTV) are not changed. The ISP selects the
     address: a match is not guaranteed, and many logins in a short time can
     make the ISP refuse the login for a while.
-  * Router and PPPoE Half-Bridge roles. In PPPoE Half-Bridge the router on
-    LAN1 loses the link or renews at each re-dial. Not in Bridge Mode or the
-    Mesh Node role.
+  * Router and PPPoE Half-Bridge roles, not Bridge Mode or the Mesh Node
+    role. In PPPoE Half-Bridge the re-dials come first: LAN1 gets the PPPoE
+    address when it is in a wanted prefix or the re-dials are used up. Until
+    then LAN1 is off (with *Use Reconfigure*, after a session that was up:
+    on, without a new address). The same applies when the ISP ends the
+    session later.
 * **LuCI "PON" menu**
   * *Authentication*: LOID, PLOAM password, device type, OMCI OLT mode (the
     stock GPON Settings page).

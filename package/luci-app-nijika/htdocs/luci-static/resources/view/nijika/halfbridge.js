@@ -51,7 +51,9 @@ function stateText(st) {
 		return _('Not the device role');
 	switch (st.state) {
 	case 'up': return _('Up');
-	case 'down': return _('Down (PPPoE not connected, LAN1 off)');
+	case 'down': return st.redial_wait ?
+		_('Down (waiting for PPPoE Re-dial: LAN1 gets the address after it)') :
+		_('Down (PPPoE not connected, LAN1 off)');
 	default: return _('Stopped');
 	}
 }

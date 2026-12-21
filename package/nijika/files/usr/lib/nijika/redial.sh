@@ -16,6 +16,8 @@
 #   delay      seconds between the end of the session and the next dial,
 #              3-300 (default 5)
 
+RD_DIR=/tmp/nijika/redial
+
 # rd_prefix A.B.C.D/N -> the prefix with its network address
 # (175.140.12.14/13 -> 175.136.0.0/13); return 1 when it is not valid
 rd_prefix() {
@@ -70,4 +72,28 @@ rd_role() {
 	elif [ "$(uci -q get nijika.vendor.easymesh)" = agent ]; then
 		echo mesh
 	fi
+}
+
+# rd_pid -> the process id of the running service
+rd_pid() {
+	local pid
+	read -r pid 2>/dev/null < "$RD_DIR/pid" || return 1
+	case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+	grep -q redial "/proc/$pid/cmdline" 2>/dev/null && echo "$pid"
+}
+
+# rd_hold ADDRESS: 0 while PPPoE Re-dial is not finished with this PPPoE
+# address. PPPoE Half-Bridge gives an address to LAN1 only after that: it is in
+# a wanted prefix, or the re-dials are used up. Off, no prefix or no PPPoE: no
+# wait. Without a running service (start, respawn) the caller limits the wait.
+rd_hold() {
+	local st ip
+	rd_on && [ -z "$(rd_role)" ] || return 1
+	st=$(sed -n 's/^ST=//p' "$RD_DIR/state" 2>/dev/null)
+	ip=$(sed -n 's/^IP=//p' "$RD_DIR/state" 2>/dev/null)
+	case "$st" in
+		noprefix|nopppoe) return 1 ;;
+		matched|kept) [ "$ip" != "$1" ] ;;
+		*) return 0 ;;
+	esac
 }

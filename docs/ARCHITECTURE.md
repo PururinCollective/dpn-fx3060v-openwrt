@@ -580,6 +580,15 @@ settings in `nijika.redial` (`/usr/lib/nijika/redial.sh`). It runs only with
 * `down` lasts until `up`: a stop during a re-dial dials first
   (`term_timeout` 30 s), and after a kill the next start continues from
   `/tmp/nijika/redial/state`.
+* PPPoE Half-Bridge waits for this service (`rd_hold` in `redial.sh`,
+  `session` in `/usr/libexec/nijika/halfbridge`): a new PPPoE address stays on
+  `ppp<n>` until the state is `matched` or `kept` with that address, then it
+  goes to LAN1. Without a running service the wait ends after 60 s. While
+  PPPoE Half-Bridge moves the address, it is in
+  `/tmp/nijika/halfbridge/swap`: an address that is missing for a moment is
+  not the end of the session.
+* The start adds a missing `nijika.redial` (a restored backup of an older
+  revision, after `90-nijika-defaults` has run); the LuCI page does the same.
 * The settings are in the procd instance (`REDIAL_SETTINGS`): another change of
   `/etc/config/nijika` does not restart the service, and so no new round.
 * rpcd: `redial_status`, `redial_again`. Log: `logread -e nijika-redial`.

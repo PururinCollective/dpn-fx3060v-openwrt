@@ -3,6 +3,7 @@
 'use strict';
 'require view';
 'require form';
+'require uci';
 'require poll';
 'require ui';
 'require nijika.common as nc';
@@ -56,11 +57,19 @@ function stateText(st) {
 
 return view.extend({
 	load: function() {
-		return L.resolveDefault(nc.callRedialStatus(), {});
+		return Promise.all([
+			L.resolveDefault(nc.callRedialStatus(), {}),
+			uci.load('nijika')
+		]);
 	},
 
-	render: function(st) {
-		var m, s, o, self = this, renderContents;
+	render: function(data) {
+		var st = data[0], m, s, o, self = this, renderContents;
+
+		/* a restored backup of an older revision has no such section, and a
+		 * section that does not exist shows no settings */
+		if (!uci.get('nijika', 'redial'))
+			uci.add('nijika', 'redial', 'redial');
 
 		m = new form.Map('nijika', _('PPPoE Re-dial Configuration'),
 			_('This page is used to configure the parameters for PPPoE Re-dial. The PPPoE connection PON_0 is ended and dialed again until the ISP gives an IPv4 address in one of the wanted prefixes. Each re-dial interrupts the Internet connection for some seconds. The ISP selects the address: a match is not guaranteed.'));

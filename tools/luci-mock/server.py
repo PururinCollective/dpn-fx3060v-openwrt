@@ -17,7 +17,8 @@ Login page: /cgi-bin/luci/login (?error: failed login, ?notice: the notice of a
 build from a fork or a copy). MOCK_MESH=wifi or wired starts as a mesh node
 (EasyMesh agent) with that backhaul; MOCK_BRIDGE=1 starts in Bridge Mode,
 MOCK_FXS=1 has one phone port (B1; default 2, A1),
-MOCK_HALFBRIDGE=1 in PPPoE Half-Bridge (=subnet: with a routed /29). LUCI_THEME=footstrap (default) or bootstrap picks
+MOCK_HALFBRIDGE=1 in PPPoE Half-Bridge (=subnet: with a routed /29),
+MOCK_REDIAL=missing without nijika.redial (a restored older backup). LUCI_THEME=footstrap (default) or bootstrap picks
 the page chrome. Footstrap pages are its real templates, without the ucode: the
 statements are left out, a table below answers the conditions and values.
 package/*/htdocs is served over the built www, so theme and view edits show up
@@ -457,7 +458,7 @@ def halfbridge_status():
             leases6.append({'prefix': '2001:db8:100:%x::/%d' % (i << (64 - dlen), dlen) if dlen < 64 else '2001:db8:100:%x::/64' % i,
                             'link_local': 'fe80::%s' % mac.replace(':', '')[-4:], 'expires': 300 - (int(time.time()) % 300),
                             'static': bool(sub and not err), 'duid': '00030001' + mac.replace(':', '')})
-    return {'enabled': on, 'pppoe': True, 'state': 'up' if on else 'stopped', 'since': str(int(BOOT)),
+    return {'enabled': on, 'pppoe': True, 'state': 'up' if on else 'stopped', 'redial_wait': False, 'since': str(int(BOOT)),
             'port': 'eth0.2.0' if on else '', 'ppp': 'ppp0' if on else '', 'wan_ip': '203.0.113.7' if on else '',
             'gateway': '203.0.113.1' if on else '', 'address': '198.51.100.1', 'lan_address': '192.168.0.1',
             'subnet_config': sub, 'subnet': sub if sub and not err else '', 'subnet_error': err,
@@ -604,6 +605,8 @@ if os.environ.get('MOCK_HALFBRIDGE'):
     UCI['nijika']['halfbridge'] = {'.type': 'halfbridge', '.name': 'halfbridge', '.anonymous': False, 'enabled': '1'}
     if os.environ['MOCK_HALFBRIDGE'] == 'subnet':
         UCI['nijika']['halfbridge']['subnet'] = '203.0.113.8/29'
+if os.environ.get('MOCK_REDIAL') == 'missing':
+    del UCI['nijika']['redial']
 if os.environ.get('MOCK_MESH') in ('wifi', 'wired'):
     UCI['rtk']['mib'].update({'_role': 'agent', 'DHCP_MODE': '3'})
     UCI['nijika']['vendor']['easymesh'] = 'agent'
@@ -617,6 +620,9 @@ def ubus(obj, method, args):
         # what a page saved, for checking payloads; kept so the page reads
         # it back like on the router
         sys.stderr.write('ubus uci %s %s\n' % (method, json.dumps(args, sort_keys=True)))
+        if method == 'add' and args.get('name'):
+            UCI.get(args.get('config'), {})[args['name']] = dict(
+                args.get('values', {}), **{'.type': args.get('type'), '.name': args['name'], '.anonymous': False})
         if method == 'set':
             sec = UCI.get(args.get('config'), {}).get(args.get('section'))
             if sec is not None:

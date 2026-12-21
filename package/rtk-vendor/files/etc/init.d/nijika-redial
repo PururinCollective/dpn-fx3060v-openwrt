@@ -6,6 +6,8 @@
 # address is in a wanted prefix. Runs when nijika.redial.enabled is 1
 # (default 0). Not started in Bridge Mode (nijika.bridge.enabled) or as a
 # Mesh Node (nijika.vendor.easymesh agent): no PPPoE on this device there.
+# The start also adds a missing nijika.redial (a restored backup of an older
+# revision): the LuCI page has no settings without it.
 
 START=97
 USE_PROCD=1
@@ -13,6 +15,15 @@ PROG=/usr/libexec/nijika/redial
 
 start_service() {
 	local en br role prefix tries delay
+	if [ -z "$(uci -q get nijika.redial)" ]; then
+		uci -q batch <<'END'
+set nijika.redial=redial
+set nijika.redial.enabled='0'
+set nijika.redial.max_tries='15'
+set nijika.redial.delay='5'
+commit nijika
+END
+	fi
 	config_load nijika
 	config_get_bool en redial enabled 0
 	config_get_bool br bridge enabled 0
