@@ -559,6 +559,31 @@ ruleset has no NAT for it.
   port outside `br0`; the rate was the limit of the test path. Without the
   offload the CPU forwards 160-215 Mbit/s (see Traffic control above).
 
+## PPPoE Re-dial
+
+Service `nijika-redial` (START=97, procd), `/usr/libexec/nijika/redial`,
+settings in `nijika.redial` (`/usr/lib/nijika/redial.sh`). It runs only with
+`redial.enabled 1`, not in Bridge Mode or as a Mesh Node.
+
+* Every 5 s it reads the IPv4 address of the PPP interface of PON_0. In PPPoE
+  Half-Bridge that interface has 198.51.100.1, and the PPPoE address comes
+  from `/tmp/nijika/halfbridge/state`. An address counts from the second look
+  on, so the stock ifup scripts are finished.
+* Address in a wanted prefix: state `matched`, nothing is done.
+* Otherwise `spppctl down`, wait until the address is gone and `redial.delay`
+  is over, `spppctl up` (docs/BOA.md, "PPPoE connect and disconnect"). `up` is
+  sent at most 3 times, 10 s apart: `spppd` ignores it while the session
+  closes, and has its own waiting time after a refused login.
+* After `redial.max_tries` re-dials the state is `kept`. The counter starts
+  again when a session ends that this service did not end, with `redial again`
+  (SIGUSR1) and with new settings.
+* `down` lasts until `up`: a stop during a re-dial dials first
+  (`term_timeout` 30 s), and after a kill the next start continues from
+  `/tmp/nijika/redial/state`.
+* The settings are in the procd instance (`REDIAL_SETTINGS`): another change of
+  `/etc/config/nijika` does not restart the service, and so no new round.
+* rpcd: `redial_status`, `redial_again`. Log: `logread -e nijika-redial`.
+
 ## Firewall and services
 
 The stock `startup` builds the iptables/ebtables ruleset, NAT, PPPoE

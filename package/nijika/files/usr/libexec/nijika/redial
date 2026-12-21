@@ -1,0 +1,324 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+
+# PPPoE Re-dial (service nijika-redial): ends the PPPoE session of PON_0 and
+# dials again until the ISP gives an address in one of the wanted prefixes.
+# The settings: /usr/lib/nijika/redial.sh. IPv4 only.
+#
+#   redial run              follow the PPPoE address of PON_0 (procd)
+#   redial status [--json]  state, address, re-dials
+#   redial again            a new round when the last one was used up
+#
+# States:
+#   wait      no PPPoE address (the stock spppd dials)
+#   matched   the address is in a wanted prefix: nothing to do
+#   closing   the session was ended, the next dial waits (delay)
+#   dialing   dialled, no address yet
+#   kept      max_tries re-dials without a match: the address stays. A new
+#             round starts when the ISP or the line ends the session, with
+#             `redial again` and with new settings
+#   noprefix  no valid prefix in the settings: nothing to do
+#   nopppoe   PON_0 is not a PPPoE connection: nothing to do
+#
+# The stock spppd dials (docs/BOA.md, "PPPoE connect and disconnect"):
+#   spppctl down <unit>  LCP Terminate-Request, PADT; stays down until `up`
+#   spppctl up <unit>    dial; ignored while the session is still closing, so
+#                        it is sent again (at most UP_MAX times: spppd has
+#                        its own waiting time after a refused login)
+# The other WAN connections (VoIP, IPTV, TR-069) are not touched.
+
+. /usr/lib/nijika/common.sh
+. /usr/lib/nijika/halfbridge.sh
+. /usr/lib/nijika/redial.sh
+
+RD_DIR=/tmp/nijika/redial
+STATE=$RD_DIR/state
+PIDF=$RD_DIR/pid
+CLOSE_MAX=30	# seconds for the address to go after `spppctl down`
+UP_WAIT=10	# seconds between two `spppctl up`
+UP_MAX=3
+
+ST=wait PPP="" IP="" MATCH="" TRIES=0 SINCE="" SIG=""
+SEEN="" T=0 UPS=0
+
+log() { # message [priority]
+	logger -t nijika-redial -p "daemon.${2:-notice}" "$1"
+}
+
+now() { # seconds since boot: the clock is set by SNTP after the first dial
+	local up
+	read -r up _ < /proc/uptime
+	echo "${up%%.*}"
+}
+
+state_load() {
+	local k v
+	[ -f "$STATE" ] || return 0
+	while IFS='=' read -r k v; do
+		case "$k" in
+			ST|PPP|IP|MATCH|TRIES|SINCE|SIG) eval "$k=\$v" ;;
+		esac
+	done < "$STATE"
+}
+
+state_save() {
+	mkdir -p "$RD_DIR"
+	printf '%s\n' "ST=$ST" "PPP=$PPP" "IP=$IP" "MATCH=$MATCH" "TRIES=$TRIES" "SINCE=$SINCE" "SIG=$SIG" \
+		> "$STATE.tmp" && mv "$STATE.tmp" "$STATE"
+}
+
+state_set() { # state
+	[ "$ST" = "$1" ] || SINCE=$(date +%s)
+	ST=$1
+	state_save
+}
+
+# ppp_find: PPP = the PPP interface of PON_0. Return 1 when PON_0 is not a
+# PPPoE connection. No answer of the stock configuration: PPP stays.
+ppp_find() {
+	local mode ifi u
+	mode=$(mib_get "ATM_VC_TBL.$HB_WAN.ChannelMode")
+	ifi=$(mib_get "ATM_VC_TBL.$HB_WAN.ifIndex")
+	case "$mode" in ''|*[!0-9]*) return 0 ;; esac
+	case "$ifi" in ''|*[!0-9]*) return 0 ;; esac
+	u=$(( (ifi >> 8) & 255 ))
+	if [ "$mode" != 2 ] || [ "$u" = 255 ]; then PPP=""; return 1; fi
+	PPP=ppp$u
+}
+
+# the PPPoE address of PON_0. In PPPoE Half-Bridge it is on LAN1 and ppp<n>
+# has 198.51.100.1: the address comes from the state of that service.
+wan_addr() {
+	local a dum=""
+	[ -n "$PPP" ] || return 0
+	for a in $(ip -4 -o addr show dev "$PPP" 2>/dev/null |
+		awk '{ for (i = 1; i < NF; i++) if ($i == "inet") { a = $(i + 1); sub(/\/.*/, "", a); print a } }'); do
+		if [ "$a" = "$HB_ADDR" ]; then
+			dum=1
+		elif hb_ip2int "$a" >/dev/null; then
+			echo "$a"
+			return 0
+		fi
+	done
+	[ -n "$dum" ] && grep -qx ST=up "$HB_DIR/state" 2>/dev/null &&
+		sed -n 's/^WANIP=//p' "$HB_DIR/state"
+	return 0
+}
+
+dial() { # up|down
+	[ -n "$PPP" ] && rtk /bin/spppctl "$1" "${PPP#ppp}" >/dev/null 2>&1
+}
+
+# one look at the address. An address counts from the second look on, so the
+# stock ifup scripts (and PPPoE Half-Bridge) are done with it.
+step() {
+	local a t own=""
+	a=$(wan_addr)
+	t=$(now)
+	case "$ST" in
+		closing)
+			[ $((t - T)) -ge "$RD_DELAY" ] || return 0
+			[ -z "$a" ] || [ $((t - T)) -ge $CLOSE_MAX ] || return 0
+			dial up
+			UPS=1 T=$t SEEN=""
+			state_set dialing
+			return 0
+			;;
+		dialing)
+			if [ -z "$a" ]; then
+				SEEN=""
+				if [ $UPS -lt $UP_MAX ] && [ $((t - T)) -ge $UP_WAIT ]; then
+					dial up
+					UPS=$((UPS + 1)) T=$t
+				fi
+				return 0
+			fi
+			own=1
+			;;
+	esac
+	if [ -z "$a" ]; then
+		SEEN=""
+		[ "$ST" = wait ] || { IP="" MATCH=""; state_set wait; }
+		return 0
+	fi
+	[ "$a" = "$SEEN" ] || { SEEN=$a; return 0; }
+	case "$ST" in matched|kept|noprefix) [ "$a" != "$IP" ] || return 0 ;; esac
+
+	# a session the ISP or the line began: a new round
+	[ -n "$own" ] || TRIES=0
+	IP=$a
+	if [ -z "$RD_PREFIXES" ]; then
+		state_set noprefix
+		return 0
+	fi
+	# shellcheck disable=SC2086
+	if MATCH=$(rd_match "$IP" $RD_PREFIXES); then
+		log "$PPP has $IP, in $MATCH$([ "$TRIES" = 0 ] || echo " after $TRIES re-dials")"
+		state_set matched
+	elif [ "$TRIES" -ge "$RD_MAX" ]; then
+		log "$PPP has $IP, not in a wanted prefix after $TRIES re-dials: the address stays" warn
+		state_set kept
+	else
+		TRIES=$((TRIES + 1))
+		log "$PPP has $IP, not in a wanted prefix: re-dial $TRIES of $RD_MAX"
+		T=$t
+		# the state first: a new start after a kill dials again
+		state_set closing
+		dial down
+	fi
+}
+
+# stop while the session is down by this service: dial, so that the
+# connection does not stay down
+finish() {
+	local n=0
+	trap '' TERM INT USR1
+	if [ "$ST" = closing ]; then
+		while [ $n -lt 10 ] && [ -n "$(wan_addr)" ]; do sleep 1; n=$((n + 1)); done
+		sleep 2
+		dial up
+		sleep 5
+	fi
+	case "$ST" in closing|dialing) [ -n "$(wan_addr)" ] || dial up ;; esac
+	rm -f "$PIDF" "$STATE"
+	exit 0
+}
+
+again() {
+	case "$ST" in
+		kept) TRIES=0 IP="" ST=wait ;;
+		closing|dialing) TRIES=0 ;;
+	esac
+	state_save
+}
+
+pause() { # seconds
+	sleep "$1" &
+	SLEEPER=$!
+	wait $SLEEPER
+	kill $SLEEPER 2>/dev/null
+}
+
+run() {
+	local n=0 sig
+	mkdir -p "$RD_DIR"
+	echo $$ > "$PIDF"
+	trap finish TERM INT
+	AGAIN=0
+	trap 'AGAIN=1' USR1
+	rd_load
+	[ -z "$RD_INVALID" ] || log "not a prefix (A.B.C.D/N, N 8-32), not used: $RD_INVALID" warn
+	state_load
+	# new settings: a new round
+	sig="$RD_PREFIXES $RD_MAX"
+	if [ "$SIG" != "$sig" ]; then
+		SIG=$sig TRIES=0
+		case "$ST" in closing|dialing) ;; *) ST=wait IP="" MATCH="" ;; esac
+	fi
+	TRIES=$(rd_num "$TRIES" 0 100 0)
+	T=$(now)
+	if [ -z "$RD_PREFIXES" ] && [ "$ST" != closing ]; then
+		log "no wanted prefix: no re-dial" warn
+		state_set noprefix
+		while :; do pause 3600; done
+	fi
+	state_save
+	while ! vendor_up || [ ! -f "$RTK/var/run/.start_up_run_file" ]; do pause 2; done
+
+	while :; do
+		if [ "$AGAIN" = 1 ]; then AGAIN=0; again; fi
+		case "$ST" in
+			closing|dialing) step; pause 3 ;;
+			*)
+				if [ $((n % 12)) = 0 ]; then
+					if ppp_find; then
+						[ "$ST" != nopppoe ] || state_set wait
+					else
+						IP="" MATCH=""
+						[ "$ST" = nopppoe ] || log "PON_0 is not a PPPoE connection: no re-dial"
+						state_set nopppoe
+					fi
+				fi
+				n=$((n + 1))
+				[ "$ST" = nopppoe ] || step
+				pause 5
+				;;
+		esac
+	done
+}
+
+daemon_pid() {
+	local pid
+	read -r pid 2>/dev/null < "$PIDF" || return 1
+	case "$pid" in ''|*[!0-9]*) return 1 ;; esac
+	grep -q redial "/proc/$pid/cmdline" 2>/dev/null && echo "$pid"
+}
+
+state_text() {
+	case "$1" in
+		wait) echo "waiting for a PPPoE address" ;;
+		matched) echo "$IP is in $MATCH" ;;
+		closing) echo "re-dial $TRIES of $RD_MAX: session ended" ;;
+		dialing) echo "re-dial $TRIES of $RD_MAX: dialing" ;;
+		kept) echo "$IP stays: no wanted prefix after $TRIES re-dials" ;;
+		noprefix) echo "no wanted prefix in the settings" ;;
+		nopppoe) echo "PON_0 is not a PPPoE connection" ;;
+		*) echo stopped ;;
+	esac
+}
+
+status() {
+	local running=0 role a p
+	[ -f "$PIDF" ] && daemon_pid >/dev/null && running=1
+	rd_load
+	if [ $running = 1 ]; then state_load; else ST=stopped; fi
+	role=$(rd_role)
+	[ -n "$PPP" ] || ! vendor_up || ppp_find
+	a=$(wan_addr)
+	if [ "$1" = --json ]; then
+		. /usr/share/libubox/jshn.sh
+		json_init
+		json_add_boolean enabled "$(rd_on && echo 1 || echo 0)"
+		json_add_boolean running "$running"
+		json_add_string role "$role"
+		json_add_string state "$ST"
+		json_add_string since "$SINCE"
+		json_add_string interface "$PPP"
+		json_add_string ip "$a"
+		json_add_string match "$MATCH"
+		json_add_int tries "$TRIES"
+		json_add_int max_tries "$RD_MAX"
+		json_add_int delay "$RD_DELAY"
+		json_add_array prefixes
+		for p in $RD_PREFIXES; do json_add_string "" "$p"; done
+		json_close_array
+		json_add_array invalid
+		for p in $RD_INVALID; do json_add_string "" "$p"; done
+		json_close_array
+		json_dump
+		return
+	fi
+	echo "PPPoE Re-dial   : $(rd_on && echo on || echo off)"
+	case "$role" in
+		bridge) echo "state           : not used in Bridge Mode" ;;
+		mesh) echo "state           : not used in the Mesh Node role" ;;
+		*) echo "state           : $(state_text "$ST")" ;;
+	esac
+	echo "PPPoE address   : ${a:--}${PPP:+ ($PPP)}"
+	echo "wanted prefixes : ${RD_PREFIXES:-none}"
+	[ -z "$RD_INVALID" ] || echo "not valid       : $RD_INVALID"
+	echo "re-dials        : at most $RD_MAX, $RD_DELAY s apart"
+}
+
+case "$1" in
+	run) run ;;
+	status) status "$2" ;;
+	again)
+		pid=$(daemon_pid) || { echo "the PPPoE Re-dial service does not run" >&2; exit 1; }
+		kill -USR1 "$pid"
+		;;
+	*)
+		echo "usage: ${0##*/} run | status [--json] | again" >&2
+		exit 1
+		;;
+esac

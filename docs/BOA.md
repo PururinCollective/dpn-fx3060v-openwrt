@@ -152,6 +152,22 @@ NijikaWrt reboots through procd, so `/etc/init.d/rtk-vendor` has a
 the same release and commit, without the final `reboot()`. sysupgrade skips
 the K scripts, so `platform_pre_upgrade` calls it after writing the image.
 
+## PPPoE connect and disconnect
+
+The Connect and Disconnect buttons of the stock GUI send `spppctl up <unit>`
+and `spppctl down <unit>` (unit: bits 8-15 of the record's `ifIndex`) to the
+stock `spppd`. `rtk-apply` is not used, so VoIP and the other WAN connections
+do not restart. Order in the SDK's `spppd`:
+
+* `down`: LCP Terminate-Request, then the address is removed and PADT is sent.
+  The session stays down until `up`; `spppd` does not dial by itself.
+* `up`: dials at once. While the session is still closing (the ISP has not
+  answered the Terminate-Request) or already dialing, `up` has no effect and
+  gives no error: it is sent again later.
+* `force_down` (Reboot, above) does not wait for the answer of the ISP.
+
+PPPoE Re-dial (`/usr/libexec/nijika/redial`) uses `down` and `up`.
+
 ## Deleting a WAN connection
 
 The stock PON WAN page deletes a connection with the sequence of

@@ -254,6 +254,26 @@ limitations of stage 1.
   * Router writes back the values from before PPPoE Half-Bridge
     (`nijika.halfbridge.router`). Needs PON_0 as PPPoE. Not from Bridge
     Mode or the Mesh Node role.
+* **PPPoE Re-dial** (off by default; Network > PPPoE Re-dial, `nijika
+  redial`): the PPPoE connection PON_0 is ended and dialed again until the ISP
+  gives an IPv4 address in one of the wanted prefixes. Suggested by syahpian.
+  Not yet tested on hardware.
+  * *Wanted Prefixes*: `A.B.C.D/N`, N 8-32, several entries possible. The
+    prefix of an address is shown at
+    `https://bgp.tools/prefix-selector?ip=<address>`; the entry with the
+    shortest prefix length is used, for example `175.136.0.0/13` for
+    175.140.12.14. A long prefix length needs more re-dials.
+  * *Maximum Re-dials* (default 15) and *Re-dial Delay* (default 5 s). After
+    the last re-dial without a match the address stays. A new round starts
+    when the ISP or the line ends the PPPoE session, with *Re-dial Again*
+    (`nijika redial again`) and with new settings.
+  * Each re-dial interrupts the Internet connection for some seconds. The
+    other WAN connections (VoIP, IPTV) are not changed. The ISP selects the
+    address: a match is not guaranteed, and many logins in a short time can
+    make the ISP refuse the login for a while.
+  * Router and PPPoE Half-Bridge roles. In PPPoE Half-Bridge the router on
+    LAN1 loses the link or renews at each re-dial. Not in Bridge Mode or the
+    Mesh Node role.
 * **LuCI "PON" menu**
   * *Authentication*: LOID, PLOAM password, device type, OMCI OLT mode (the
     stock GPON Settings page).

@@ -130,6 +130,15 @@ set nijika.halfbridge.enabled='0'
 commit nijika
 END
 
+# PPPoE Re-dial off, no prefix
+uci -q get nijika.redial >/dev/null || uci -q batch <<'END'
+set nijika.redial=redial
+set nijika.redial.enabled='0'
+set nijika.redial.max_tries='15'
+set nijika.redial.delay='5'
+commit nijika
+END
+
 uci -q get nijika.ui >/dev/null || uci -q batch <<'END'
 set nijika.ui=ui
 set nijika.ui.developer='0'

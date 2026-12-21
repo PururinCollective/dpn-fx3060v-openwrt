@@ -1,0 +1,38 @@
+#!/bin/sh /etc/rc.common
+# SPDX-License-Identifier: GPL-2.0-only
+
+# PPPoE Re-dial (LuCI: Network > PPPoE Re-dial, CLI: nijika redial):
+# /usr/libexec/nijika/redial dials the PPPoE connection PON_0 again until its
+# address is in a wanted prefix. Runs when nijika.redial.enabled is 1
+# (default 0). Not started in Bridge Mode (nijika.bridge.enabled) or as a
+# Mesh Node (nijika.vendor.easymesh agent): no PPPoE on this device there.
+
+START=97
+USE_PROCD=1
+PROG=/usr/libexec/nijika/redial
+
+start_service() {
+	local en br role prefix tries delay
+	config_load nijika
+	config_get_bool en redial enabled 0
+	config_get_bool br bridge enabled 0
+	config_get role vendor easymesh
+	config_get prefix redial prefix
+	config_get tries redial max_tries
+	config_get delay redial delay
+	[ "$en" = 1 ] && [ "$br" != 1 ] && [ "$role" != agent ] || return 0
+
+	procd_open_instance
+	procd_set_param command "$PROG" run
+	# the settings in the instance: a change of them restarts the service,
+	# another change of /etc/config/nijika does not
+	procd_set_param env REDIAL_SETTINGS="$prefix|$tries|$delay"
+	procd_set_param respawn 3600 5 0
+	# a stop during a re-dial dials first
+	procd_set_param term_timeout 30
+	procd_close_instance
+}
+
+service_triggers() {
+	procd_add_reload_trigger nijika
+}

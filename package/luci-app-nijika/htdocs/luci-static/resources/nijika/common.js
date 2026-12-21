@@ -249,6 +249,8 @@ return baseclass.extend({
 	callHalfbridgeSet: rpc.declare({ object: 'nijika', method: 'halfbridge_set', params: [ 'enabled', 'subnet', 'lease_time', 'ipv6', 'reconfigure' ] }),
 	callHalfbridgeClear: rpc.declare({ object: 'nijika', method: 'halfbridge_clear' }),
 	callNetDevices: rpc.declare({ object: 'luci-rpc', method: 'getNetworkDevices', expect: { '': {} } }),
+	callRedialStatus: rpc.declare({ object: 'nijika', method: 'redial_status' }),
+	callRedialAgain: rpc.declare({ object: 'nijika', method: 'redial_again' }),
 	callDdnsStatus: rpc.declare({ object: 'nijika', method: 'ddns_status' }),
 	callDdnsUpdate: rpc.declare({ object: 'nijika', method: 'ddns_update' }),
 	callWgStatus: rpc.declare({ object: 'nijika', method: 'wg_status' }),

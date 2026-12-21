@@ -23,6 +23,7 @@ nijika boa [hidden|lan]               stock D-Link GUI on :8080: router-only or 
 nijika doh [on|off|url|add|del <upstream>|mode <mode>]   Secure DNS status / switch / upstreams / upstream mode
 nijika role [router|bridge|halfbridge]   Device role status / Bridge Mode (PON_0 bridged to LAN1) / PPPoE Half-Bridge (PPPoE address to LAN1) / back to Router; a change reboots the device
 nijika halfbridge [subnet <A.B.C.D/N>|subnet none|lease <s>|ipv6 on|off|reconfigure on|off|clear|--json]   PPPoE Half-Bridge status / routed subnet / lease time / IPv6 prefix delegation / Reconfigure / clear the static leases
+nijika redial [on|off|add <A.B.C.D/N>|del <A.B.C.D/N>|tries <n>|delay <s>|again|--json]   PPPoE Re-dial status / switch / wanted prefixes / maximum re-dials / delay / a new round
 nijika announce [on|off|lldp on|off|mndp on|off|once]   LLDP / MNDP neighbor announcements
 nijika cpu [<MHz>|default]            CPU clock status / set it (400-1200 MHz)
 nijika uci [sync|diff]                /etc/config/rtk against the stock flash
@@ -74,6 +75,10 @@ nijika banner | version | rtk [cmd]
 | `halfbridge.dns` | not set | list: DNS servers given on LAN1, IPv4 and IPv6 (at most 4 each); not set: those of the PPPoE connection and of its DHCPv6 lease |
 | `halfbridge.ipv6` | `1` | `1`: the delegated IPv6 prefix of the PPPoE connection to LAN1 (router advertisements, DHCPv6 prefix delegation); `0`: no IPv6 on LAN1 |
 | `halfbridge.reconfigure` | `0` | `1`: a new PPPoE address or IPv6 prefix goes to the routers on LAN1 by DHCPv4 FORCERENEW (RFC 3203, nonce of RFC 6704) and DHCPv6 Reconfigure (RFC 8415), signed with HMAC-MD5, and LAN1 stays on while PPPoE is down (`use-reconfigure` of a RouterOS DHCP server; the router needs `allow-reconfigure`); `0`: LAN1 off while PPPoE is down |
+| `redial.enabled` | `0` | PPPoE Re-dial (Network > PPPoE Re-dial, `nijika redial on`): `1`: PON_0 dials again until its address is in a wanted prefix. Not used in Bridge Mode or the Mesh Node role |
+| `redial.prefix` | not set | list: wanted IPv4 prefixes `A.B.C.D/N` (N 8-32), e.g. `175.136.0.0/13`. An entry that is not valid is not used; none: no re-dial |
+| `redial.max_tries` | `15` | re-dials in a row (1-100), then the last address stays until the PPPoE session ends |
+| `redial.delay` | `5` | seconds between the end of the session and the next dial (3-300) |
 | `wireguard.enabled` | `0` | WireGuard interface `wg0` (Services > WireGuard); peers in `wireguard_peer` sections |
 | `wireguard.listen_port` | `51820` | UDP port, opened in the stock firewall (IPv4 and IPv6) |
 | `wireguard.address` | `10.7.0.1/24` | the router's tunnel address(es) and subnet |

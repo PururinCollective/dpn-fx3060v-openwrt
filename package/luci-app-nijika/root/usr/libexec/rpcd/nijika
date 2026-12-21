@@ -1213,6 +1213,20 @@ m_wan_status() {
 	json_dump
 }
 
+# --- PPPoE Re-dial (Network > PPPoE Re-dial) --------------------------------
+
+m_redial_status() {
+	/usr/libexec/nijika/redial status --json 2>/dev/null || err "no PPPoE Re-dial status"
+}
+
+# a new round after max_tries re-dials without a wanted prefix
+m_redial_again() {
+	/usr/libexec/nijika/redial again >/dev/null 2>&1 || err "the PPPoE Re-dial service does not run"
+	json_init
+	json_add_boolean ok 1
+	json_dump
+}
+
 # --- dynamic DNS (Services > DDNS) -----------------------------------------
 
 DDNS=/usr/libexec/nijika/ddns
@@ -1511,6 +1525,8 @@ case "$1" in
 	"qos_get": {},
 	"qos_set": { "mib": {}, "queues": [], "dqueues": [], "rules": [], "tc": [] },
 	"wan_status": {},
+	"redial_status": {},
+	"redial_again": {},
 	"ddns_status": {},
 	"ddns_update": {},
 	"wg_status": {},
@@ -1564,6 +1580,8 @@ EOF
 			qos_get) m_qos_get ;;
 			qos_set) m_qos_set "$input" ;;
 			wan_status) m_wan_status ;;
+			redial_status) m_redial_status ;;
+			redial_again) m_redial_again ;;
 			ddns_status) m_ddns_status ;;
 			ddns_update) m_ddns_update ;;
 			wg_status) m_wg_status ;;

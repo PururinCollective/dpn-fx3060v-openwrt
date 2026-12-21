@@ -236,6 +236,21 @@ config halfbridge 'halfbridge'
 	# (Wireless, Port Forwarding, DMZ, UPnP, DDNS, Secure DNS, WireGuard)
 	option enabled '0'
 
+config redial 'redial'
+	# PPPoE Re-dial (LuCI: Network > PPPoE Re-dial, CLI: nijika redial,
+	# /usr/libexec/nijika/redial): PON_0 dials again until the ISP gives an
+	# address in one of the wanted prefixes. Each re-dial interrupts the
+	# Internet connection for some seconds.
+	option enabled '0'
+	# Wanted IPv4 prefixes, one per entry, A.B.C.D/N (N 8-32). None: no
+	# re-dial.
+	#list prefix '175.136.0.0/13'
+	# Re-dials in a row (1-100). Then the last address stays until the PPPoE
+	# session ends by itself.
+	option max_tries '15'
+	# Seconds between the end of the session and the next dial (3-300)
+	option delay '5'
+
 config ui 'ui'
 	# Developer options: show expert pages and settings in LuCI (PON > ONT
 	# Identity, Superchannel in Network > Wireless)

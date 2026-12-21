@@ -14,6 +14,7 @@
 . /usr/lib/nijika/apply.sh
 . /usr/lib/nijika/bridge.sh
 . /usr/lib/nijika/halfbridge.sh
+. /usr/lib/nijika/redial.sh
 
 CMD="$1"
 [ $# -gt 0 ] && shift
@@ -772,6 +773,59 @@ nijika_halfbridge() {
 	"$f" status
 }
 
+# PPPoE Re-dial settings and status (/usr/lib/nijika/redial.sh,
+# /usr/libexec/nijika/redial)
+nijika_redial() {
+	local f=/usr/libexec/nijika/redial p q changed=1
+	case "$1" in
+		on|off|add|del|tries|delay)
+			[ -n "$(uci -q get nijika.redial)" ] || uci set nijika.redial=redial ;;
+	esac
+	case "$1" in
+		''|status|show) changed= ;;
+		--json) exec "$f" status --json ;;
+		on)
+			rd_load
+			[ -n "$RD_PREFIXES" ] || { echo "no wanted prefix: nijika redial add <A.B.C.D/N> first"; return 1; }
+			uci set nijika.redial.enabled=1 ;;
+		off) uci set nijika.redial.enabled=0 ;;
+		add)
+			q=$(rd_prefix "$2") || { echo "usage: nijika redial add <A.B.C.D/N> (N 8-32, for example 175.136.0.0/13)"; return 1; }
+			rd_load
+			case " $RD_PREFIXES " in
+				*" $q "*) echo "$q is in the list" ; return 0 ;;
+			esac
+			uci add_list nijika.redial.prefix="$q" ;;
+		del)
+			q=$(rd_prefix "$2") || q=$2
+			changed=
+			# as written in the settings: with or without host bits
+			for p in $(uci -q get nijika.redial.prefix); do
+				if [ "$p" = "$2" ] || [ "$(rd_prefix "$p")" = "$q" ]; then
+					uci del_list nijika.redial.prefix="$p"
+					changed=1
+				fi
+			done
+			[ -n "$changed" ] || { echo "$2 is not in the list"; return 1; } ;;
+		tries)
+			[ -n "$2" ] && [ "$(rd_num "$2" 1 100 x)" = "$2" ] || { echo "usage: nijika redial tries <1-100>"; return 1; }
+			uci set nijika.redial.max_tries="$2" ;;
+		delay)
+			[ -n "$2" ] && [ "$(rd_num "$2" 3 300 x)" = "$2" ] || { echo "usage: nijika redial delay <3-300> (seconds)"; return 1; }
+			uci set nijika.redial.delay="$2" ;;
+		again)
+			changed=
+			"$f" again || return 1
+			sleep 1 ;;
+		*) echo "usage: nijika redial [status|--json|on|off|add <A.B.C.D/N>|del <A.B.C.D/N>|tries <1-100>|delay <s>|again]"; return 1 ;;
+	esac
+	if [ -n "$changed" ]; then
+		uci commit nijika
+		/etc/init.d/nijika-redial reload
+	fi
+	"$f" status
+}
+
 nijika_announce() {
 	local changed=1
 	case "$1" in
@@ -920,6 +974,13 @@ System
                                   Reconfigure (a new address or prefix by
                                   FORCERENEW and DHCPv6 Reconfigure, LAN1
                                   stays on); clear the static leases
+  redial [on|off|add <A.B.C.D/N>|del <A.B.C.D/N>|tries <n>|delay <s>|
+         again|--json]
+                                  PPPoE Re-dial (default off): PON_0 dials
+                                  again until its address is in a wanted
+                                  IPv4 prefix, at most <n> times (default
+                                  15), <s> seconds apart (default 5);
+                                  again: a new round after the last one
   announce [on|off|lldp on|off|mndp on|off|once]
                                   LLDP and MikroTik MNDP neighbor
                                   announcements out of the LAN ports
@@ -966,6 +1027,7 @@ case "$CMD" in
 	doh) nijika_doh "$@" ;;
 	role) nijika_role "$@" ;;
 	halfbridge) nijika_halfbridge "$@" ;;
+	redial) nijika_redial "$@" ;;
 	announce) nijika_announce "$@" ;;
 	cpu) nijika_cpu "$@" ;;
 	reset) nijika_reset "$@" ;;

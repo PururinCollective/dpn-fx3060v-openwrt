@@ -74,6 +74,18 @@
 		}
 	},
 
+	"admin/network/redial": {
+		"title": "PPPoE Re-dial",
+		"order": 17,
+		"action": {
+			"type": "view",
+			"path": "nijika/redial"
+		},
+		"depends": {
+			"acl": [ "luci-app-nijika" ]
+		}
+	},
+
 	"admin/network/lan": {
 		"title": "LAN",
 		"order": 20,

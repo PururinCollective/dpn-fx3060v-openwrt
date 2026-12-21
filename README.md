@@ -50,7 +50,8 @@ driving PON, OMCI, WAN, WiFi and VoIP from the existing configuration (MIB).
   Provision, Quick Setup. Changes are applied at once, as on the stock GUI; a
   change of the device role reboots the device.
 * **Secure DNS** (DNS over HTTPS on by default), **Dynamic DNS**,
-  **WireGuard**, **LLDP and MNDP** neighbor discovery.
+  **WireGuard**, **LLDP and MNDP** neighbor discovery, **PPPoE Re-dial** to a
+  wanted IPv4 prefix (off by default).
 * **Vendor management off**: no vendor cloud agent, TR-069 and SNMP off, the
   stock GUI hidden from the LAN, the stock SPI firewall off.
 * **Footstrap theme**, the `nijika` command and an animated login banner.

@@ -26,6 +26,7 @@ without a rebuild.
 
 import glob
 import http.server
+import ipaddress
 import json
 import os
 import re
@@ -43,7 +44,7 @@ THEME = os.environ.get('LUCI_THEME', 'footstrap')
 CACHE = os.path.join(tempfile.gettempdir(), 'nijika-luci-mock')
 HTDOCS = [CACHE] + sorted(os.path.join(TOP, 'package', p, 'htdocs') for p in os.listdir(os.path.join(TOP, 'package'))
                           if os.path.isdir(os.path.join(TOP, 'package', p, 'htdocs')))
-VIEWS = ['status', 'quicksetup', 'wan', 'lan', 'wlan', 'portfw', 'dmz', 'qos', 'voip', 'upnp', 'ddns', 'dns', 'wireguard', 'gpon', 'provision', 'identity', 'mib', 'firmware', 'settings']
+VIEWS = ['status', 'quicksetup', 'wan', 'lan', 'wlan', 'portfw', 'dmz', 'qos', 'voip', 'upnp', 'redial', 'ddns', 'dns', 'wireguard', 'gpon', 'provision', 'identity', 'mib', 'firmware', 'settings']
 OVERVIEW_DROPPED = ('29_ports.js', '30_network.js', '40_dhcp.js', '50_dsl.js', '60_wifi.js')   # scripts/assemble.sh
 BOOT = time.time()
 FXS_PORTS = int(os.environ.get('MOCK_FXS', '2'))
@@ -188,6 +189,11 @@ def nijika_call(method, args):
             {'index': 2, 'name': 'PON_3', 'ifname': 'nas0_3', 'ifIndex': '130819', 'ChannelMode': '1', 'ChannelAddrType': '1',
              'applicationtype': '1', 'vid': '209', 'default_route': False, 'ip4': '', 'prefix4': '', 'gw4': '', 'ip6': '',
              'state': 'connecting'}]}
+    if method == 'redial_status':
+        return redial_status()
+    if method == 'redial_again':
+        REDIAL[0] = time.time()
+        return {'ok': True}
     if method == 'ddns_status':
         # MOCK_DDNS=public: the WAN has a public address; default: behind CGNAT
         now = int(time.time())
@@ -381,6 +387,43 @@ def subnet_error(v):
     return ''
 
 
+REDIAL = [time.time()]   # start of the round of PPPoE Re-dial
+
+
+def redial_status():
+    """as /usr/libexec/nijika/redial status --json. The PPPoE address is
+    203.0.113.7; without a match a round of re-dials runs, one every 5 s"""
+    rd = UCI['nijika'].get('redial', {})
+    on = rd.get('enabled') == '1'
+    most = int(rd.get('max_tries', '15'))
+    role = 'bridge' if bridge_on() else 'mesh' if UCI['nijika']['vendor'].get('easymesh') == 'agent' else ''
+    nets, bad = [], []
+    for p in rd.get('prefix', []):
+        try:
+            net = ipaddress.ip_network(p, strict=False)
+            (nets if 8 <= net.prefixlen <= 32 else bad).append(str(net))
+        except ValueError:
+            bad.append(p)
+    ip = '203.0.113.7'
+    match = next((n for n in nets if ipaddress.ip_address(ip) in ipaddress.ip_network(n)), '')
+    tries = 0
+    if not on or role:
+        state, match = 'stopped', ''
+    elif not nets:
+        state = 'noprefix'
+    elif match:
+        state = 'matched'
+    else:
+        age = time.time() - REDIAL[0]
+        tries = min(int(age / 5) + 1, most)
+        state = 'kept' if age / 5 >= most else 'closing' if age % 5 < 3 else 'dialing'
+        if state != 'kept':
+            ip = ''
+    return {'enabled': on, 'running': on and not role, 'role': role, 'state': state, 'since': str(int(REDIAL[0])),
+            'interface': '' if role else 'ppp0', 'ip': '' if role else ip, 'match': match, 'tries': tries, 'max_tries': most,
+            'delay': int(rd.get('delay', '5')), 'prefixes': nets, 'invalid': bad}
+
+
 def halfbridge_status():
     """as /usr/libexec/nijika/halfbridge status --json"""
     hb = UCI['nijika'].get('halfbridge', {})
@@ -437,6 +480,7 @@ UCI = {'nijika': {
             'http3': '0', 'timeout': '10', 'ipv6_disabled': '0', 'refuse_any': '0'},
     'firewall': {'.type': 'firewall', '.name': 'firewall', '.anonymous': False, 'spi_ipv4': 'off', 'spi_ipv6': 'off'},
     'halfbridge': {'.type': 'halfbridge', '.name': 'halfbridge', '.anonymous': False, 'enabled': '0'},
+    'redial': {'.type': 'redial', '.name': 'redial', '.anonymous': False, 'enabled': '0', 'max_tries': '15', 'delay': '5'},
     'ui': {'.type': 'ui', '.name': 'ui', '.anonymous': False, 'developer': '0'},
     'cpu': {'.type': 'cpu', '.name': 'cpu', '.anonymous': False, 'freq': 'default'},
     'announce': {'.type': 'announce', '.name': 'announce', '.anonymous': False, 'lldp': '1', 'mndp': '1'},

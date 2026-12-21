@@ -6,7 +6,7 @@
 #   tests/run.sh                 every group
 #   tests/run.sh parsers fwu     some groups
 #
-# Groups: syntax json lint origin banks parsers wrapper ucimirror spi lanmgmt apply qos dhcpstatic easymesh bridge halfbridge wifi ddns wireguard announce cpufreq kmod helpers stockshell bootenv fwu banner theme
+# Groups: syntax json lint origin banks parsers wrapper ucimirror spi lanmgmt apply qos dhcpstatic easymesh bridge halfbridge redial wifi ddns wireguard announce cpufreq kmod helpers stockshell bootenv fwu banner theme
 # Needs busybox (the router's shell and awk) and python3 (JSON checks).
 # `fwu` needs a factory image in bin/ (./build.sh). Fixtures in
 # tests/fixtures/ are real A1 captures (tools/probe.sh, tools/omci-capture.sh)
@@ -1839,6 +1839,175 @@ EOF
 	fi
 }
 
+# ----------------------------------------------------------------- redial
+
+# /usr/lib/nijika/redial.sh and the service /usr/libexec/nijika/redial with a
+# clock, an ISP and a stock spppd of its own: `spppctl down` needs CLOSE_S
+# seconds, an `up` before that is ignored, an address comes 4 s after `up`
+t_redial() {
+	echo "redial (PPPoE Re-dial: wanted prefixes, rounds, device roles)"
+	local D="${W:?}/redial" st="$TOP/build/stage" r='echo "$ST $IP $MATCH $TRIES"'
+	mkdir -p "$D/hb"
+	{
+		cat <<EOF
+uci() { [ "\$2" = get ] && sed -n "s/^\$3=//p" "$D/uci" | grep .; }
+logger() { shift 4; echo "\$*" >> "$D/log"; }
+EOF
+		sed '/^case "\$1" in$/,$d' "$TOP/package/nijika/files/usr/libexec/nijika/redial" |
+			sed -e '/^\. \/usr\/lib\/nijika\/common.sh/d' -e "s#/usr/lib/nijika/#$LIB/#" \
+				-e "s#^RD_DIR=.*#RD_DIR='$D/run'#" -e "s#/usr/share/libubox/#$st&#"
+		cat <<EOF
+mib_get() { sed -n "s/^\$1=//p" "$D/mib"; }
+vendor_up() { :; }
+HB_DIR='$D/hb' CLOCK=0 FROM=0 TO=999999 READY=0 CLOSE_S=2 NEXT=1 DOWN="" STUCK=""
+now() { echo \$CLOCK; }
+pause() { CLOCK=\$((CLOCK + \$1)); }
+sleep() { CLOCK=\$((CLOCK + \$1)); }
+# the address number NEXT of $D/isp (- : none) from FROM to TO
+ip() {
+	local a
+	a=\$(sed -n "\${NEXT}p" "$D/isp")
+	[ -n "\$a" ] || a=\$(tail -n 1 "$D/isp")
+	[ \$CLOCK -ge \$FROM ] && [ \$CLOCK -lt \$TO ] && [ "\$a" != - ] &&
+		echo "9: ppp0    inet \$a peer 10.0.0.1/32 scope global ppp0"
+}
+rtk() {
+	echo "\$CLOCK \$2 \$3" >> "$D/calls"
+	case "\$2" in
+		down)
+			[ -n "\$STUCK" ] || TO=\$CLOCK
+			READY=\$((CLOCK + CLOSE_S)) DOWN=1 ;;
+		up)
+			[ -n "\$DOWN" ] && [ \$CLOCK -ge \$READY ] || return 0
+			DOWN="" FROM=\$((CLOCK + 4)) TO=999999 NEXT=\$((NEXT + 1)) ;;
+	esac
+}
+go() { # <looks>: the loop of run()
+	local i=0
+	while [ \$i -lt "\$1" ]; do
+		step
+		case "\$ST" in closing|dialing) pause 3 ;; *) pause 5 ;; esac
+		i=\$((i + 1))
+	done
+}
+rd_load
+PPP=ppp0
+EOF
+	} > "$D/svc.sh"
+	cat > "$D/svc" <<EOF
+#!/bin/sh
+exec '$BB' sh -c ". '$D/svc.sh'; \$1"
+EOF
+	chmod +x "$D/svc"
+	fresh() { rm -rf "${D:?}/run"; rm -f "${D:?}/hb/state"; : > "$D/calls"; : > "$D/log"; }
+	setup() { printf '%s\n' "nijika.redial.prefix=$1" "nijika.redial.max_tries=$2" "nijika.redial.delay=$3" > "$D/uci"; }
+	is() { [ "$("$D/svc" "$2")" = "$1" ]; }				# output, commands
+	downs() { [ "$(grep -c down "$D/calls")" = "$1" ] && [ "$(grep -c up "$D/calls")" = "$2" ]; }
+	both() { "$1" "$2" "$3" && shift 3 && "$@"; }
+	setup 175.136.0.0/13 15 5
+	fresh
+
+	check "prefix: network address, host bits dropped, /8 and /32" \
+		is '175.136.0.0/13 175.136.0.0/13 60.53.1.2/32 60.0.0.0/8' \
+		'echo $(rd_prefix 175.136.0.0/13; rd_prefix 175.140.12.14/13; rd_prefix 60.53.1.2/32; rd_prefix 60.1.2.3/8)'
+	check "prefix: no length, /0, /7, /33, 60.53, 300.1.1.1, IPv6 and other text refused" \
+		is '' 'for p in 1.2.3.4 1.2.3.4/0 1.2.3.4/7 1.2.3.4/33 60.53 60.53/16 300.1.1.1/16 1.2.3.4/16/8 1.2.3.4/ /16 a.b.c.d/8 2001:db8::/32; do rd_prefix $p && echo $p; done'
+	check "match: first and last address of 175.136.0.0/13, not the ones next to it" \
+		is '175.136.0.0/13 175.136.0.0/13 none none none 200.0.0.0/8 1.2.3.4/32' \
+		'echo $(for a in 175.136.0.0 175.143.255.255 175.135.255.255 175.144.0.0 60.53.9.9; do rd_match $a 60.48.0.0/14 175.136.0.0/13 || echo none; done; rd_match 200.1.2.3 200.0.0.0/8; rd_match 1.2.3.4 1.2.3.4/32)'
+	setup '175.136.0.0/13 60.53 60.48.0.0/14' 0 1000
+	check "settings: an invalid prefix left out, numbers out of range give the defaults" \
+		is '175.136.0.0/13 60.48.0.0/14|60.53|15|5' 'echo "$RD_PREFIXES|$RD_INVALID|$RD_MAX|$RD_DELAY"'
+
+	echo 175.140.12.14 > "$D/isp"; setup 175.136.0.0/13 15 5; fresh
+	check "wanted address: nothing dialed" both is 'matched 175.140.12.14 175.136.0.0/13 0' "go 20; $r" downs 0 0
+	printf '%s\n' 118.100.1.1 60.50.2.2 175.140.12.14 118.100.3.3 > "$D/isp"; fresh
+	check "re-dial: ends at the first wanted address" both is 'matched 175.140.12.14 175.136.0.0/13 2' "go 60; $r" downs 2 2
+	check "re-dial: at least the delay between down and up, unit of PON_0" \
+		awk '$3 != 0 { exit 1 } $2 == "down" { t = $1 } $2 == "up" && $1 - t < 5 { exit 1 }' "$D/calls"
+	check "log: the address, the prefix and the number of re-dials" grep -q '175.140.12.14, in 175.136.0.0/13 after 2 re-dials' "$D/log"
+
+	echo 118.100.1.1 > "$D/isp"; setup 175.136.0.0/13 3 5; fresh
+	check "limit: 3 re-dials, then the address stays" both is 'kept 118.100.1.1  3' "go 200; $r" downs 3 3
+	fresh
+	check "limit: a session the ISP ends begins a new round" \
+		both is 'kept 118.100.1.1  3' "go 60; FROM=\$((CLOCK + 30)); go 80; $r" downs 6 6
+	fresh
+	check "limit: a new round with again" both is 'kept 118.100.1.1  3' "go 60; again; go 60; $r" downs 6 6
+	fresh
+	check "slow close: an ignored spppctl up is sent again" both is dialing 'CLOSE_S=12; go 8; echo $ST' downs 1 2
+	fresh
+	check "ISP down: 3 times spppctl up at most, no other re-dial" \
+		both is 'dialing 118.100.1.1  1' "CLOSE_S=99999; go 300; $r" downs 1 3
+	fresh
+	check "a session that does not end: each pass counts, the limit holds" \
+		both is 'kept 118.100.1.1  3' "STUCK=1; go 300; $r" downs 3 3
+	echo - > "$D/isp"; fresh
+	check "no address: nothing dialed" both is 'wait   0' "go 30; $r" downs 0 0
+	echo 118.100.1.1 > "$D/isp"; setup '60.53 x' 3 5; fresh
+	check "no valid prefix: nothing dialed" both is noprefix 'go 30; echo $ST' downs 0 0
+
+	setup 175.136.0.0/13 3 5; fresh
+	check "stop during a re-dial: dials, the connection does not stay down" \
+		both is closing 'go 2; echo $ST; finish' downs 1 1
+	fresh
+	check "killed during a re-dial: the next start dials" \
+		both is closing 'go 2; echo $ST' is dialing 'state_load; T=0 TO=0 CLOCK=6; step; echo $ST'
+	check "killed during a re-dial: one down, one up" downs 1 1
+
+	# PPPoE Half-Bridge: 198.51.100.1 on ppp0, the PPPoE address in its state
+	echo 198.51.100.1 > "$D/isp"; fresh; printf 'ST=up\nWANIP=175.140.1.1\n' > "$D/hb/state"
+	check "PPPoE Half-Bridge: the address comes from its state" \
+		both is 'matched 175.140.1.1 175.136.0.0/13 0' "go 3; $r" downs 0 0
+	printf 'ST=down\nWANIP=175.140.1.1\n' > "$D/hb/state"
+	check "PPPoE Half-Bridge down: no address, 198.51.100.1 never" is '' wan_addr
+
+	printf '%s\n' ATM_VC_TBL.0.ChannelMode=2 ATM_VC_TBL.0.ifIndex=65792 > "$D/mib"
+	check "PON_0: PPP unit from the ifIndex" is ppp1 'ppp_find; echo $PPP'
+	printf '%s\n' ATM_VC_TBL.0.ChannelMode=1 ATM_VC_TBL.0.ifIndex=65792 > "$D/mib"
+	check "PON_0: not PPPoE" is no 'ppp_find || echo no$PPP'
+	: > "$D/mib"
+	check "PON_0: no answer of the stock configuration, as before" is ppp0 'ppp_find && echo $PPP'
+
+	# the init script: which settings start the service
+	cat > "$D/init.sh" <<EOF
+config_load() { :; }
+config_get() { eval "\$1=\\\${CFG_\$2_\$3:-\$4}"; }
+config_get_bool() { config_get "\$@"; }
+procd_open_instance() { echo start; }
+procd_set_param() { [ "\$1" != env ] || echo "\$2"; }
+procd_close_instance() { :; }
+. '$TOP/package/rtk-vendor/files/etc/init.d/nijika-redial'
+CFG_redial_prefix='175.136.0.0/13 60.48.0.0/14' CFG_redial_max_tries=15 CFG_redial_delay=5
+EOF
+	svc() { "$BB" sh -c ". '$D/init.sh'; $1 start_service" | tr '\n' ' '; }
+	check "service: off by default, on with the settings in the instance, not in Bridge Mode or as a Mesh Node" \
+		[ "$(svc '')|$(svc 'CFG_redial_enabled=1;')|$(svc 'CFG_redial_enabled=1; CFG_bridge_enabled=1;')|$(svc 'CFG_redial_enabled=1; CFG_vendor_easymesh=agent;')" = \
+			'|start REDIAL_SETTINGS=175.136.0.0/13 60.48.0.0/14|15|5 ||' ]
+	check "shipped off without a prefix, added on upgrade, service enabled at build" sh -c "
+		sed -n \"/^config redial 'redial'/,/^config ui/p\" '$TOP/package/nijika-base/files/etc/config/nijika' > '$D/cfg' &&
+		grep -q \"option enabled '0'\" '$D/cfg' && ! grep -q '^	list prefix' '$D/cfg' &&
+		grep -q \"set nijika.redial.enabled='0'\" '$TOP/package/nijika-base/files/etc/uci-defaults/90-nijika-defaults' &&
+		grep -q '^for svc in .* nijika-redial[ ;]' '$TOP/scripts/assemble.sh'"
+
+	# redial status --json through the router's jshn (busybox, jshn under qemu)
+	if command -v qemu-aarch64-static >/dev/null && [ -f "$st/usr/share/libubox/jshn.sh" ] && [ -x "$st/usr/bin/jshn" ]; then
+		echo 118.100.1.1 > "$D/isp"; setup '175.140.12.14/13 60.53' 3 5; fresh
+		cp "$D/svc.sh" "$D/status.sh"; echo 'status --json' >> "$D/status.sh"
+		QEMU_LD_PREFIX="$st" PATH="$PATH:$st/usr/bin" qemu-aarch64-static -L "$st" "$st/bin/busybox" sh \
+			"$D/status.sh" > "$D/status.json" 2>/dev/null
+		pyjson "redial status: JSON (router busybox + jshn)" "$D/status.json" \
+			"d['enabled'] is False and d['running'] is False and d['state'] == 'stopped' and d['ip'] == '118.100.1.1' and d['prefixes'] == ['175.136.0.0/13'] and d['invalid'] == ['60.53'] and d['max_tries'] == 3"
+	else
+		skp "redial status JSON" "no qemu-aarch64-static or build/stage"
+	fi
+
+	pyjson "menu: Network > PPPoE Re-dial" "$TOP/package/luci-app-nijika/root/usr/share/luci/menu.d/luci-app-nijika.json" \
+		"d['admin/network/redial']['action']['path'] == 'nijika/redial'"
+	pyjson "ACL: redial_status to read, redial_again to write" "$TOP/package/luci-app-nijika/root/usr/share/rpcd/acl.d/luci-app-nijika.json" \
+		"'redial_status' in d['luci-app-nijika']['read']['ubus']['nijika'] and 'redial_again' in d['luci-app-nijika']['write']['ubus']['nijika']"
+}
+
 # ------------------------------------------------- WiFi defaults (first boot)
 
 t_wifi() {
@@ -2955,10 +3124,10 @@ EOF
 
 # ------------------------------------------------------------------- main
 
-groups="${*:-syntax json lint origin banks parsers wrapper ucimirror spi lanmgmt apply qos dhcpstatic easymesh bridge halfbridge wifi ddns wireguard announce cpufreq kmod helpers stockshell bootenv fwu banner theme}"
+groups="${*:-syntax json lint origin banks parsers wrapper ucimirror spi lanmgmt apply qos dhcpstatic easymesh bridge halfbridge redial wifi ddns wireguard announce cpufreq kmod helpers stockshell bootenv fwu banner theme}"
 for g in $groups; do
 	case "$g" in
-		syntax|json|lint|origin|banks|parsers|wrapper|ucimirror|spi|lanmgmt|apply|qos|dhcpstatic|easymesh|bridge|halfbridge|wifi|ddns|wireguard|announce|cpufreq|kmod|helpers|stockshell|bootenv|fwu|banner|theme) "t_$g" ;;
+		syntax|json|lint|origin|banks|parsers|wrapper|ucimirror|spi|lanmgmt|apply|qos|dhcpstatic|easymesh|bridge|halfbridge|redial|wifi|ddns|wireguard|announce|cpufreq|kmod|helpers|stockshell|bootenv|fwu|banner|theme) "t_$g" ;;
 		*) echo "unknown group: $g"; exit 2 ;;
 	esac
 done
