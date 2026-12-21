@@ -131,15 +131,7 @@ EOF
 nijika_olt() {
 	need_vendor
 	if has_flag --json "$@"; then
-		printf '{"me131":'
-		omci_me_json 131 | tr -d '\n'
-		printf ',"me256":'
-		omci_me_json 256 | tr -d '\n'
-		printf ',"me84":'
-		omci_me_json 84 | tr -d '\n'
-		printf ',"me171":'
-		omci_me_json 171 | tr -d '\n'
-		printf ',"state":"%s"}\n' "$(pon_onu_state_raw | sed -n 's/.*(\(O[0-9][0-9.]*\)).*/\1/p' | head -n 1)"
+		pon_olt_json
 		return
 	fi
 

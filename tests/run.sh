@@ -6,7 +6,7 @@
 #   tests/run.sh                 every group
 #   tests/run.sh parsers fwu     some groups
 #
-# Groups: syntax json lint origin banks parsers wrapper ucimirror spi lanmgmt apply qos dhcpstatic easymesh bridge halfbridge redial wifi ddns wireguard announce cpufreq kmod helpers stockshell bootenv fwu banner theme
+# Groups: syntax json lint origin banks parsers oltcache wrapper ucimirror spi lanmgmt apply qos dhcpstatic easymesh bridge halfbridge redial wifi ddns wireguard announce cpufreq kmod helpers stockshell bootenv fwu banner theme
 # Needs busybox (the router's shell and awk) and python3 (JSON checks).
 # `fwu` needs a factory image in bin/ (./build.sh). Fixtures in
 # tests/fixtures/ are real A1 captures (tools/probe.sh, tools/omci-capture.sh)
@@ -366,6 +366,66 @@ t_parsers() {
 	# vprio is the stock priority list index: 1 = 802.1p 0
 	sed 's/^vprio *= 0$/vprio              = 1/' "$FIX/flash-get-atm_vc_tbl.txt" | "$BB" awk -f "$W/wan.awk" > "$W/wan1.out"
 	check "nijika wan: vprio 1 (stock list index) is priority 0" grep -qE '^0 +PON_0 +Internet +PPPoE +500/p0 ' "$W/wan1.out"
+}
+
+# ----------------------------------------- OLT data of Status > Overview
+
+t_oltcache() {
+	echo "oltcache (OLT Vendor ID and VLANs, kept while the ONU is in O5)"
+	local O="$W/olt"
+	mkdir -p "$O/run"
+	cp "$FIX/omci-mib-131.txt" "$O/131"
+	cp "$FIX/omci-mib-84.txt" "$O/84"
+	cp "$FIX/omci-mib-171.txt" "$O/171"
+	printf 'XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX\nOntg\nXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX\n' > "$O/256"
+	# $O/state: ONU state, $O/<class>: answers of omcicli, $O/calls: requests
+	cat > "$O/run.sh" <<EOF
+. "$LIB/common.sh"; . "$LIB/omci.sh"; . "$LIB/pon.sh"
+NIJIKA_LIB="$LIB"; NIJIKA_RUNDIR="$O/run"
+diag() { echo "ONU state: State(\$(cat "$O/state"))"; }
+omcicli() { echo "\$3" >> "$O/calls"; cat "$O/\$3"; }
+sleep() { :; }
+pon_olt_cached_json
+EOF
+	olt() { : > "$O/calls"; "$BB" sh "$O/run.sh" > "$O/$1.json" 2>"$O/err"; }
+	calls() { grep -c . "$O/calls"; }
+
+	echo O5.1 > "$O/state"
+	olt first
+	pyjson "O5: state, vendor, 5 VLAN tables, complete" "$O/first.json" \
+		"d['state'] == 'O5.1' and d['complete'] is True and len(d['me171']['instances']) == 5 and len(d['me84']['instances']) == 7 and d['me131']['name'] == 'OltG'"
+	olt second
+	check "O5: second request from the cache, no omcicli" sh -c "[ $(calls) = 0 ] && cmp -s '$O/first.json' '$O/second.json'"
+
+	# expired cache, the answer of ME 171 is cut off
+	touch -d '2020-01-01 00:00:00' "$O/run/olt.json"
+	head -n 20 "$FIX/omci-mib-171.txt" > "$O/171"
+	olt cut
+	check "O5: a cut-off answer does not replace the cache" sh -c "[ $(calls) -gt 0 ] && cmp -s '$O/first.json' '$O/cut.json'"
+	# expired cache, the answer of another table
+	cp "$FIX/omci-mib-84.txt" "$O/171"
+	olt other
+	check "O5: the answer of another table does not replace the cache" cmp -s "$O/first.json" "$O/other.json"
+
+	# expired cache, a complete new answer
+	awk '/^={8,}/ { n++ } { print } n == 2 { exit }' "$FIX/omci-mib-171.txt" > "$O/171"
+	olt new
+	pyjson "O5: a complete answer replaces the expired cache" "$O/new.json" "d['complete'] is True and len(d['me171']['instances']) == 1"
+
+	echo O1.1 > "$O/state"
+	olt o1
+	check "not O5: read from omcicli, cache removed" sh -c "[ $(calls) = 4 ] && [ ! -e '$O/run/olt.json' ]"
+	echo O5.1 > "$O/state"
+	head -n 20 "$FIX/omci-mib-171.txt" > "$O/171"
+	olt partial
+	pyjson "O5, no cache: incomplete answer is marked" "$O/partial.json" "d['complete'] is False and d['me131']['instances']"
+	check "O5: incomplete answer is not kept" [ ! -e "$O/run/olt.json" ]
+
+	# O5 before the OLT provisions the VLANs
+	printf 'XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX\nVlanTagFilterData\nXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX\n' > "$O/84"
+	printf 'XXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX\nExtVlanTagOperCfgData\nXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXXX\n' > "$O/171"
+	olt empty
+	check "O5 without VLANs: complete, not kept" sh -c "grep -q '\"complete\":true' '$O/empty.json' && [ ! -e '$O/run/olt.json' ]"
 }
 
 # --------------------------------------------- stock dnsmasq DoH wrapper
@@ -3202,10 +3262,10 @@ EOF
 
 # ------------------------------------------------------------------- main
 
-groups="${*:-syntax json lint origin banks parsers wrapper ucimirror spi lanmgmt apply qos dhcpstatic easymesh bridge halfbridge redial wifi ddns wireguard announce cpufreq kmod helpers stockshell bootenv fwu banner theme}"
+groups="${*:-syntax json lint origin banks parsers oltcache wrapper ucimirror spi lanmgmt apply qos dhcpstatic easymesh bridge halfbridge redial wifi ddns wireguard announce cpufreq kmod helpers stockshell bootenv fwu banner theme}"
 for g in $groups; do
 	case "$g" in
-		syntax|json|lint|origin|banks|parsers|wrapper|ucimirror|spi|lanmgmt|apply|qos|dhcpstatic|easymesh|bridge|halfbridge|redial|wifi|ddns|wireguard|announce|cpufreq|kmod|helpers|stockshell|bootenv|fwu|banner|theme) "t_$g" ;;
+		syntax|json|lint|origin|banks|parsers|oltcache|wrapper|ucimirror|spi|lanmgmt|apply|qos|dhcpstatic|easymesh|bridge|halfbridge|redial|wifi|ddns|wireguard|announce|cpufreq|kmod|helpers|stockshell|bootenv|fwu|banner|theme) "t_$g" ;;
 		*) echo "unknown group: $g"; exit 2 ;;
 	esac
 done

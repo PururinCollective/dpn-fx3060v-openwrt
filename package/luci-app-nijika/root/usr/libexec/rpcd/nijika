@@ -54,7 +54,7 @@ m_status() {
 
 m_olt() {
 	need_vendor
-	/usr/sbin/nijika olt --json
+	pon_olt_cached_json
 }
 
 m_me() {

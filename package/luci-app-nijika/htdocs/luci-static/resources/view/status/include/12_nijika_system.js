@@ -3,6 +3,7 @@
 'use strict';
 'require baseclass';
 'require nijika.common as nc';
+'require view.status.include.10_system as system';
 
 /*
  * Status > Overview, System: two rows after Load Average, the OLT Vendor ID
@@ -10,13 +11,15 @@
  * to (ME 171 extended VLAN tagging operation: PPTP Ethernet UNI, VEIP).
  *
  * The System section (luci-mod-status 10_system.js) builds its table again
- * on every poll; this include is rendered after it in the same poll and adds
- * the rows to the new table. Its own section stays hidden (render returns
- * null).
+ * on every poll, and a theme can draw each section when its own data is in
+ * (Footstrap), before or after this include. The rows are therefore added in
+ * the render function of the System section, from the last OLT data, and
+ * updated in the current table when new data is in. The section of this
+ * include stays hidden (render returns null).
  *
- * Data: rpcd nijika olt (four omcicli queries), read every OLT_TTL ms and not
- * on every poll; wan_status for the WAN connection of a VLAN. No rows on a
- * mesh node (nijika.common meshNode).
+ * Data: rpcd nijika olt (kept by the device while the ONU is in O5), read
+ * every OLT_TTL ms and not on every poll; wan_status for the WAN connection
+ * of a VLAN. No rows on a mesh node (nijika.common meshNode).
  */
 
 var OLT_TTL = 30000;
@@ -118,18 +121,6 @@ function vlanChips(olt, wans) {
 	})));
 }
 
-/* the table of the System section, found by its title */
-function systemTable() {
-	var secs = document.querySelectorAll('#view .cbi-section'), i, h;
-
-	for (i = 0; i < secs.length; i++) {
-		h = secs[i].querySelector('.cbi-title h3, h3');
-		if (h && h.firstChild && String(h.firstChild.textContent).trim() == _('System'))
-			return secs[i].querySelector('table.table');
-	}
-	return null;
-}
-
 function row(label, value, title) {
 	return E('tr', { 'class': 'tr nj-sysrow' }, [
 		E('td', { 'class': 'td left', 'width': '33%' }, [ label ]),
@@ -137,7 +128,34 @@ function row(label, value, title) {
 	]);
 }
 
-var olt = null, oltAt = 0;
+/* olt: the pending or last request; shown: the data of the rows, null before
+ * the first answer and on a mesh node; table: the current System table */
+var olt = null, oltAt = 0, last = null, shown = null, table = null;
+
+function drawRows() {
+	var o, g131, vendor;
+
+	if (!table)
+		return;
+
+	table.querySelectorAll('.nj-sysrow').forEach(function(tr) { tr.remove(); });
+	if (!shown)
+		return;
+
+	o = shown.olt;
+	g131 = ((o.me131 || {}).instances || [])[0];
+	vendor = meText(o.me131, 'OltVendorId');
+	table.appendChild(row(_('OLT Vendor ID'), vendor || '-', g131 ? nc.attr(g131, 'OltVendorId') : null));
+	table.appendChild(row(_('VLANs'), vlanChips(o, shown.wans)));
+}
+
+var systemRender = system.render;
+
+system.render = function() {
+	table = systemRender.apply(this, arguments);
+	drawRows();
+	return table;
+};
 
 return baseclass.extend({
 	title: _('OLT'),
@@ -148,36 +166,27 @@ return baseclass.extend({
 
 			/* a mesh node has no OLT */
 			if (mn.node)
-				return [ null, [], true ];
+				return null;
 
 			if (!olt || now - oltAt > OLT_TTL) {
 				oltAt = now;
 				olt = L.resolveDefault(nc.callOlt(), {}).then(function(r) {
-					/* read again on the next poll after an error */
-					if (!r || r.error)
+					/* no answer: keep the last data, read again on the next poll */
+					if (!r || !r.me131)
 						oltAt = 0;
-					return r || {};
+					/* an answer that is not complete does not replace the last data */
+					else if (r.complete !== false || !last)
+						last = r;
+					return last || {};
 				});
 			}
-			return Promise.all([ olt, nc.wanStatus(), false ]);
+			return Promise.all([ olt, nc.wanStatus() ]);
 		});
 	},
 
 	render: function(data) {
-		var o = (data && data[0]) || {}, wans = (data && data[1]) || [], table = systemTable(), g131, vendor;
-
-		if (!table)
-			return null;
-
-		/* a hidden System section keeps its table: the rows of the last poll go */
-		table.querySelectorAll('.nj-sysrow').forEach(function(tr) { tr.remove(); });
-		if (data && data[2])
-			return null;
-
-		g131 = ((o.me131 || {}).instances || [])[0];
-		vendor = meText(o.me131, 'OltVendorId');
-		table.appendChild(row(_('OLT Vendor ID'), vendor || '-', g131 ? nc.attr(g131, 'OltVendorId') : null));
-		table.appendChild(row(_('VLANs'), o.error ? '-' : vlanChips(o, wans)));
+		shown = data ? { olt: data[0] || {}, wans: data[1] || [] } : null;
+		drawRows();
 		return null;
 	}
 });

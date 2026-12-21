@@ -55,6 +55,68 @@ pon_state_text() {
 	esac
 }
 
+pon_onu_state() {
+	pon_onu_state_raw | sed -n 's/.*(\(O[0-9][0-9.]*\)).*/\1/p' | head -n 1
+}
+
+# --- OLT provisioning ------------------------------------------------------
+
+# pon_olt_json [STATE] -> ME 131 (OLT-G), 256 (ONT-G), 84 (VLAN filter) and
+# 171 (extended VLAN) as one JSON object. "complete" is false when an answer
+# is missing, cut off or of another table (see omci.sh).
+pon_olt_json() {
+	local state="$1" c me out="{" complete=true
+	for c in 131 256 84 171; do
+		me=$(omci_me_json "$c" | tr -d '\n')
+		case "$me" in
+			*'"truncated":true}') complete=false ;;
+			"{\"class\":$c,\"name\":\"$(omci_table_name "$c")\","*) ;;
+			*) complete=false ;;
+		esac
+		out="$out\"me$c\":${me:-null},"
+	done
+	[ -n "$state" ] || state=$(pon_onu_state)
+	printf '%s"state":"%s","complete":%s}\n' "$out" "$state" "$complete"
+}
+
+# Cached answer for LuCI. An OLT provisions the VLANs after O5 and seldom
+# changes them on a running ONU: the answer is kept while the ONU is in O5
+# and read again after PON_OLT_TTL seconds. A read that is not complete does
+# not replace it. Leaving O5 removes it. An answer without VLANs (the OLT has
+# not provisioned them yet) is not kept.
+PON_OLT_TTL=300
+
+pon_olt_cached_json() {
+	local out="$NIJIKA_RUNDIR/olt.json"
+	mkdir -p "$NIJIKA_RUNDIR"
+	(
+		flock -x 9
+		state=$(pon_onu_state)
+		case "$state" in
+			O5*) ;;
+			*) rm -f "$out"; pon_olt_json "$state"; exit ;;
+		esac
+		if [ -f "$out" ]; then
+			age=$(( $(date +%s) - $(date -r "$out" +%s 2>/dev/null || echo 0) ))
+			if [ "$age" -ge 0 ] && [ "$age" -lt "$PON_OLT_TTL" ]; then
+				cat "$out"
+				exit
+			fi
+		fi
+		new=$(pon_olt_json "$state")
+		case "$new" in
+			*'"complete":false}')
+				if [ -f "$out" ]; then cat "$out"; else printf '%s\n' "$new"; fi
+				exit ;;
+			*'"name":"VlanTagFilterData","instances":[]'*'"name":"ExtVlanTagOperCfgData","instances":[]'*)
+				rm -f "$out" ;;
+			*)
+				printf '%s\n' "$new" > "$out.$$" && mv "$out.$$" "$out" ;;
+		esac
+		printf '%s\n' "$new"
+	) 9>"$NIJIKA_RUNDIR/olt.lock"
+}
+
 # Collect live PON status and print it as shell assignments (PON_*='...').
 pon_collect_env() {
 	local raw state rx tx temp volt bias olt_hex olt alarms los sn vendor

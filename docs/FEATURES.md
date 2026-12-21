@@ -114,7 +114,8 @@ limitations of stage 1.
   * PON > Authentication: LOID, PLOAM, device type, OLT mode.
 * **Status > Overview**: System, memory and storage. System also shows the
   OLT Vendor ID (ME 131) and the VLANs the OLT provisioned with the UNI they
-  apply to, PPTP or VEIP (ME 171, read every 30 s). Then Fibre (GPON): the
+  apply to, PPTP or VEIP (ME 171, kept while the ONU is in O5 and read again
+  after 5 minutes). Then Fibre (GPON): the
   ONT drawn with its fibre and live 1490/1310 nm light, ONU state with the
   CPU usage and clock, RX power on the class B+ window, TX power,
   temperature of the BOSA and of the CPU, the WAN connection of the default
