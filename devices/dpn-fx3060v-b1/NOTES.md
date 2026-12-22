@@ -6,6 +6,7 @@ ttyS0 115200 8N1) and read-only commands on the stock shell (`diag`,
 `nv getenv`, `/proc`, `/sys/class/ubi`). They back the values in
 `device.conf`. The image is built from stock `DPN-FX3060V_V2.0.6`
 (2024-11-21). V2.0.7 is the retail firmware.
+The differences are listed in "Stock V2.0.7 against V2.0.6".
 
 Status: supported. NijikaWrt r49 and r50 booted on the test unit (2026-12-04,
 UART logs kept for the pull request, AGENTS.md section 12). Test unit now:
@@ -188,3 +189,48 @@ Same partitions and U-Boot environment as the A1, but smaller rootfs volumes:
   single-channel SLIC (`Initialize Intel slic(0) dxs101 successfully`,
   `/proc/voip/ch0` only); the stock configuration still has two SIP lines
   (`DEVICE_FXS_PORTS=1`: LuCI shows the first).
+
+## Stock V2.0.7 against V2.0.6
+
+Read from bank 0 of a B1 unit running V2.0.7 (`/etc/version`:
+`DPN-FX3060V_V2.0.7 -- Tue Feb 25 17:10:32 CST 2025`) and compared offline
+with the V2.0.6 package (2024-11-21). The behaviour below is derived from the
+binaries; it was not tested on the unit. The minimum stock version stays
+V2.0.6.
+
+| Part | V2.0.7 |
+|---|---|
+| Device tree | identical |
+| Kernel | 5.10.70, `.config` identical, code changed (below); one more exported symbol (`resetSSP`), none removed |
+| Root filesystem | 17 files changed, none added or removed, same modes and owners |
+| `fwu.sh` | not in the flash, not compared |
+
+* Build date or version string only: `busybox`, `diag`, `mldproxy`, `obuspa`,
+  `rtkbosa`, `rtl8221b`, `libcrypto.so.1.1`, `libulockmgr.a`, `ca-plat-kernel.ko`,
+  `rtk_wifi6.ko` (the WiFi driver code is the same).
+* Kernel, voice: new function `resetSSP` (maps a register block, reports
+  `DMA_SEC_SSP_SPARE: ioremap failed!` on error), called once at the end of
+  the deferred kernel initialization, next to the SLIC and SSP code.
+* Kernel, bridge: `ebt_broute`, the hook of the ebtables `broute` table, is
+  smaller (300 to 176 bytes). The effect was not determined.
+* `libmib.so`, firewall: the `broute` DROP rules of port forwarding and NAT
+  loopback go to a chain of their own instead of `BROUTING`. `setupFirewall`
+  creates the chain (policy RETURN) and links it from `BROUTING`,
+  `setupPortFW` flushes it, `cleanAllFirewallRule` removes it.
+* `libmib.so`, other: the MIB request functions (`mib_lock`, `mib_load`,
+  `mib_set`, ...) clear the message buffer first; `rtk_intf_get_intf_by_ip`
+  limits the command length and compares the start of the interface name; new
+  export `remove_trailing_newline`.
+* `monitord` also restarts `udhcpd` and `boa` when they stop; `startMonitord`
+  in `libmib.so` adds `boa` to the monitored processes.
+* `boa`: the list of login sessions is doubly linked and an expired entry is
+  removed without use of the freed entry; more buffers are cleared before use;
+  a `popen` stream is closed with `pclose`. The HTTP authentication function
+  changed as well and was not analysed.
+* `cwmpClient` (TR-069): not stripped, with debug information (2.0 MB to
+  4.6 MB); the HTTP parser clears its buffer and checks a pointer before use.
+* `startup`: return values only.
+
+NijikaWrt: `scripts/extract-stock.sh` accepts V2.0.7, `scripts/patch-vendor.sh`
+gives the same result as on V2.0.6, and `tools/patch-stock-sig.sh` finds the
+signature check. An image built from V2.0.7 was not flashed.
