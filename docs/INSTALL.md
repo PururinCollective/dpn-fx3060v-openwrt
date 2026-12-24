@@ -99,7 +99,7 @@ that serves the B1 `-factory.bin`.
    cd /tmp
    tftp 192.168.0.2 69
    tftp> binary
-   tftp> get NijikaWrt-r<N>-25.12.5-dlink_dpn-fx3060v-b1-factory.bin /tmp/img.tar
+   tftp> get NijikaWrt-r<N>-25.12.7-dlink_dpn-fx3060v-b1-factory.bin /tmp/img.tar
    tftp> quit
    md5sum /tmp/img.tar
    ```

@@ -23,9 +23,9 @@ cp /path/to/DPN-FX3060V_V1.1.2_20231108_1050_XSTP.bin stock/
 
 | Image | Format | Flash with |
 |---|---|---|
-| `NijikaWrt-r<N>-25.12.5-dlink_dpn-fx3060v-a1-factory.bin` | stock D-Link tar: `fwu.sh dtb kimage rootfs fwu_ver hw_ver md5.txt` | the **stock D-Link web GUI** (first install) |
-| `NijikaWrt-r<N>-25.12.5-dlink_dpn-fx3060v-b1-factory.bin` | same format | the **stock shell on the serial console** (first install, [B1 install](INSTALL.md#b1-first-install-from-the-stock-shell)) |
-| `NijikaWrt-r<N>-25.12.5-dlink_dpn-fx3060v-a1-sysupgrade.bin` | OpenWrt NAND sysupgrade tar: `sysupgrade-dlink_dpn-fx3060v-a1/{CONTROL,kernel,root,dtb}` + fwtool metadata | **NijikaWrt**: `sysupgrade`, LuCI, `nijika upgrade` |
+| `NijikaWrt-r<N>-25.12.7-dlink_dpn-fx3060v-a1-factory.bin` | stock D-Link tar: `fwu.sh dtb kimage rootfs fwu_ver hw_ver md5.txt` | the **stock D-Link web GUI** (first install) |
+| `NijikaWrt-r<N>-25.12.7-dlink_dpn-fx3060v-b1-factory.bin` | same format | the **stock shell on the serial console** (first install, [B1 install](INSTALL.md#b1-first-install-from-the-stock-shell)) |
+| `NijikaWrt-r<N>-25.12.7-dlink_dpn-fx3060v-a1-sysupgrade.bin` | OpenWrt NAND sysupgrade tar: `sysupgrade-dlink_dpn-fx3060v-a1/{CONTROL,kernel,root,dtb}` + fwtool metadata | **NijikaWrt**: `sysupgrade`, LuCI, `nijika upgrade` |
 
 Steps can be run on their own: `./build.sh fetch stock kmod rootfs assemble
 firmware`, plus `clean` and `distclean`. Versions, branding and the package

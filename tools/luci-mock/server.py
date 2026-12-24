@@ -127,7 +127,7 @@ DATA = {
     },
     'boot_get': lambda: {'running': 1, 'active': '1', 'commit': '1', 'tryactive': '2',
                          'banks': [{'bank': 0, 'version': 'DPN-FX3060V_V1.1.2', 'valid': '1'},
-                                   {'bank': 1, 'version': 'NijikaWrt_r1_25.12.5', 'valid': '1'}]},
+                                   {'bank': 1, 'version': 'NijikaWrt_r1_25.12.7', 'valid': '1'}]},
     'mib_all': lambda: {
         'values': {'GPON_SN': 'DLKI12345678', 'GPON_PLOAM_PASSWD': '0123456789', 'PON_VENDOR_ID': 'DLNK', 'LAN_IP_ADDR': '192.168.0.1',
                    'SSID': 'NijikaWrt 5GHz', 'WLAN1_SSID': 'NijikaWrt 2.4GHz', 'OMCI_OLT_MODE': '0', 'NTP_SERVER_HOST1': 'pool.ntp.org',
@@ -136,7 +136,7 @@ DATA = {
                    {'id': 3502, 'name': 'WLAN1_MBSSIB_TBL', 'num': 6, 'max': 6}, {'id': 3009, 'name': 'SW_PORT_TBL', 'num': 5, 'max': 5}],
     },
     'fw_status': lambda: {'running': False, 'rc': 0, 'log': 'running bank: 1, writing bank: 0\n...'},
-    'fw_check': lambda: {'valid': True, 'format': 'sysupgrade', 'target_version': 'DPN-FX3060V_V1.1.2', 'target_stock': True, 'version': 'NijikaWrt_r2_25.12.5', 'size': 28364800, 'target': 0},
+    'fw_check': lambda: {'valid': True, 'format': 'sysupgrade', 'target_version': 'DPN-FX3060V_V1.1.2', 'target_stock': True, 'version': 'NijikaWrt_r2_25.12.7', 'size': 28364800, 'target': 0},
 }
 
 
@@ -214,7 +214,7 @@ def nijika_call(method, args):
         return st
     if method == 'release':
         return {'distro': 'NijikaWrt', 'revision': 'r69', 'codename': '', 'githash': 'd8c996f',
-                'build_date': '2026-12-08T03:21:45Z', 'openwrt': '25.12.5'}
+                'build_date': '2026-12-08T03:21:45Z', 'openwrt': '25.12.7'}
     if method == 'cpu_status':
         # the operating points of the stock device tree; boots at 1000 MHz
         freq = UCI['nijika'].get('cpu', {}).get('freq', 'default')
@@ -646,7 +646,7 @@ def ubus(obj, method, args):
         return [0, {'result': [{'mount': '/overlay', 'device': 'ubi0_2', 'size': 40 << 20, 'avail': 36 << 20, 'free': 36 << 20}]}]
     if obj == 'system' and method == 'board':
         return [0, {'hostname': 'NijikaWrt', 'model': 'D-Link DPN-FX3060V (A1)', 'kernel': '5.10.70', 'system': 'ARMv8 Processor rev 0',
-                    'release': {'description': 'NijikaWrt r47 / OpenWrt 25.12.5 r32000-mock', 'target': 'armsr/armv8'}}]
+                    'release': {'description': 'NijikaWrt r47 / OpenWrt 25.12.7 r32000-mock', 'target': 'armsr/armv8'}}]
     if obj == 'system' and method == 'info':
         return [0, {'uptime': int(time.time() - BOOT) + 4440, 'localtime': int(time.time()), 'load': [21000, 18000, 15000],
                     'memory': {'total': 512 << 20, 'free': 300 << 20, 'available': 340 << 20, 'shared': 1 << 20, 'buffered': 8 << 20, 'cached': 40 << 20},

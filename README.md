@@ -30,7 +30,7 @@ driving PON, OMCI, WAN, WiFi and VoIP from the existing configuration (MIB).
                                             ft. DPN-FX3060V (A1)
 
  <---------------------------------------------------------- TX 1310 nm ---
-  NijikaWrt r29  |  OpenWrt 25.12.5 r33051-f5dae5ece4  |  Linux 5.10.70
+  NijikaWrt r29  |  OpenWrt 25.12.7 r33553-be3d18fc70  |  Linux 5.10.70
   PON O5.1 operational  |  RX -14.13 dBm  |  TX 2.61 dBm  |  up 4m
  --- RX 1490 nm ---------------------------------------------------------->
 

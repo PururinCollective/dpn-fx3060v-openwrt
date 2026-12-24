@@ -23,7 +23,7 @@ cp "$PKG/usr/lib/nijika/banner.awk" "$PKG/usr/lib/nijika/banner-layout.sh" "$roo
 cp "$PKG/usr/share/nijika/banner-links" "$root/usr/share/nijika/"
 
 cat > "$root/etc/openwrt_release" <<EOF
-DISTRIB_RELEASE='${OWRT:-25.12.5}'
+DISTRIB_RELEASE='${OWRT:-25.12.7}'
 DISTRIB_REVISION='${OWRT_REV:-r33051-f5dae5ece4}'
 EOF
 cat > "$root/etc/nijika_release" <<EOF
